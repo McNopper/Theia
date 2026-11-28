@@ -29,6 +29,9 @@ which metric catches which failure) belongs to Harmonia:
 
 - Current release: v1.0.0-pre-alpha (2026-11-28), with Aether and Harmonia pinned to
   v1.0.0-pre-alpha.
+- The OpenPBR Shader Playground checkpoint uses Harmonia `2adbe85486007fecdc06c59becc2c0d793326938`;
+  its shared tests pass, but the external MeetMAT/title parity budgets still fail. The next
+  sampling-policy and variance work is listed below and in Harmonia's `PLAN.md`.
 - The dense-scene animation-scaling investigation is open with Harmonia and Aether; the other
   remaining work is listed under [Roadmap](#roadmap) and [Known limitations](#known-limitations).
 - The interactive path tracer runs ReSTIR PT: one multi-bounce path reservoir for the indirect term,
@@ -49,6 +52,7 @@ slang-math, Aether, Harmonia, Theia. Estimator work that touches both renderers 
 
 | Item | State | Notes |
 |------|-------|-------|
+| OpenPBR Shader Playground parity and sampling policy | In progress | Fresh 320×240, 256-sample/frame results after Harmonia `2adbe85`: title SSIM 0.568611 (other limits pass); MeetMAT default mean 277.663, Rel-MSE 61571.04, SSIM 0.389465. Classic `--no-restir-pt --no-restir-di` reduces MeetMAT to 58.979, 139.477 and 0.385747. First explain classic-estimator visibility/camera residuals and ReSTIR firefly ownership at higher frames; do not call the default policy converged. A Theia-only RGB transparent-shadow policy may be evaluated only with explicit bias/parity documentation; it must not alter Hyperion's exact path |
 | Per-frame bounds for skinned and morphed meshes | Not started | Restores frustum and occlusion culling for deforming meshes (see the known limitations) |
 | Per-vertex deformation in the motion vectors | Not started | Removes TAA ghosting on fast deformation in the window |
 | Temporal reuse of the path reservoir without recursion bias | Optional, not started | The only accepted way to give the path reservoir temporal memory: an unbiased form such as GRIS pairwise MIS with canonical-sample accounting. It would also remove the recursion bias of the direct-light reservoir's temporal merge. A plain streamed temporal merge is ruled out (see the baselines) |
@@ -121,6 +125,12 @@ Decided and closed:
    and Hyperion repeats the scene exactly. Until the cause is found, a comparison must not
    take two Theia runs as equal: prove that a flag leaves the EXR alone within one run (PNG
    against EXR) or against Hyperion.
+8. The external OpenPBR Shader Playground scene is not at parity. With the corrected shared
+   transport and authored subdivision, default ReSTIR produces extreme MeetMAT fireflies;
+   disabling ReSTIR greatly reduces mean/Rel-MSE but leaves SSIM below the declared limit.
+   A capture therefore cannot be described as converged to Hyperion for this scene. Continue
+   with same-estimator convergence, then isolate reuse-policy error and any persistent primary
+   visibility/camera difference. No threshold change or hidden denoiser is an acceptable fix.
 
 ### ReSTIR-PT refinements
 
