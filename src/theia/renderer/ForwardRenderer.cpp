@@ -100,7 +100,8 @@ void ForwardRenderer::setTileBuffers(const harmonia::core::Buffer& tileLightCoun
     m_tilesY = tilesY;
 }
 
-void ForwardRenderer::setEnvironment(VkImageView rawEnvView, float envUnitNits) {
+void ForwardRenderer::setEnvironment(VkImageView rawEnvView, float envUnitNits,
+                                     sm::quaternion environmentRotation) {
     if (!m_ctx || !m_desc.ibl.layoutSize()) {
         return;
     }
@@ -111,6 +112,7 @@ void ForwardRenderer::setEnvironment(VkImageView rawEnvView, float envUnitNits) 
     // VK14 nullDescriptor: bind VK_NULL_HANDLE when no env (shader gates on hasEnv).
     const VkImageView envView = rawEnvView;
     m_envUnitNits = envUnitNits;
+    m_environmentRotation = environmentRotation;
 
     // MOD1: write IBL descriptors into the descriptor buffer.
     m_desc.ibl.writeSampler(*m_ctx, 3, m_envSampler);
@@ -174,7 +176,9 @@ void ForwardRenderer::recordFrame(VkCommandBuffer cmd) {
         float focusDistance;
         std::uint32_t lightCount;
         std::uint32_t analyticLightCount;
+        sm::quaternion environmentRotation;
     };
+    static_assert(sizeof(LensGpu) == 32);
     if (!m_lensBuffer.isValid()) {
         auto buffer = harmonia::core::Buffer::create(*m_ctx,
                                                      sizeof(LensGpu),
@@ -189,7 +193,11 @@ void ForwardRenderer::recordFrame(VkCommandBuffer cmd) {
         m_lensBuffer = std::move(*buffer);
         m_desc.ibl.writeUniformBufferHandle(*m_ctx, 8U, m_lensBuffer);
     }
-    const LensGpu lens{m_camera.lensRadius, m_camera.focusDist, m_scene->lightCount(), m_scene->analyticLightCount()};
+    const LensGpu lens{m_camera.lensRadius,
+                       m_camera.focusDist,
+                       m_scene->lightCount(),
+                       m_scene->analyticLightCount(),
+                       m_environmentRotation};
     m_lensBuffer.uploadData(&lens, sizeof(lens));
 
     // harmonia::renderer::Camera matrices + push constants (needed before rendering so the two Hi-Z passes and
@@ -418,6 +426,7 @@ void ForwardRenderer::recordSky(VkCommandBuffer cmd) {
         .hasEnv = 1u,
         .envScale = m_envUnitNits,
         ._pad1 = 0u,
+        .environmentRotation = m_environmentRotation,
     };
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_skyPipeline);
     m_desc.ibl.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_skyPipelineLayout, 0);

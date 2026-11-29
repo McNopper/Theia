@@ -11,6 +11,7 @@ cbuffer SkyPC {
     uint     hasEnv;       // 1 = sample env map, 0 = black
     uint     _pad0;
     uint     _pad1;
+    float4   environmentRotation; ///< normalized xyzw, map-local direction to world
 };
 
 struct VSOut {

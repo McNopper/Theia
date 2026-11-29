@@ -5,6 +5,7 @@ struct LensParams {
     float focusDistance;
     uint lightCount;
     uint analyticLightCount;
+    float4 environmentRotation; ///< normalized xyzw, environment-map/local direction to world
 };
 
 struct ThinLensPrimaryRay {

@@ -14,6 +14,7 @@ struct GpuInstance {
     uint  meshletCount;
     uint  geometryKind;
     float sphereRadius;
+    uint  flags;
 };
 
 struct GpuMeshlet {

@@ -16,6 +16,7 @@ cbuffer SkyPC {
     uint     hasEnv;
     float    envScale;  ///< env_unit_nits — physical cd/m² per raw EXR unit
     uint     _pad1;
+    float4   environmentRotation; ///< normalized xyzw, map-local direction to world
 };
 
 // Set 0 == forward IBL set (binding 3 = sampler, binding 4 = raw env panorama).
@@ -27,7 +28,7 @@ float4 main(float4 pos : SV_Position, float3 viewRay : TEXCOORD0) : SV_Target0 {
     if (hasEnv == 0u) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
-    const float3 dir = normalize(viewRay);
+    const float3 dir = environmentDirectionFromWorld(normalize(viewRay), environmentRotation);
     // max(.,0) matches Hyperion sampleEnvMap clamping against negative filtered values.
     // Per-component finite guard: some HDR panoramas carry NaN/Inf texels, and max(NaN, 0)
     // is not guaranteed to return 0 (SPIR-V FMax is undefined for NaN). Without this the

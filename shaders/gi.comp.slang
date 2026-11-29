@@ -464,8 +464,8 @@ struct GiHit {
 /// Closest-hit query against the scene TLAS, reconstructing position/material/normal.
 /// `maxDist` bounds the ray (kInf for ordinary bounces; a sampled free-flight distance for
 /// volumetric medium segments — a miss within maxDist is an in-medium scattering event).
-/// `tMin` is the ray self-intersection guard (kRayEpsilon for surface bounces; kMediumEpsilon
-/// inside a medium, matching Hyperion — dense media have free-flight distances below kRayEpsilon).
+/// `tMin` is reserved for a primary-ray near guard. Surface/medium/null continuations pass zero
+/// because their origins already carry the single shared numerical offset (Hyperion parity).
 /// Surface reconstruction from a committed triangle hit: the vertex fetch and GiHit
 /// assembly extracted from traceClosestHit (PERF5 salvage) so the reconstruction is
 /// callable by name. `committedBary`/`committedRayT` must be taken from the caller's
@@ -572,7 +572,7 @@ void runMediumWalk(inout PathState state, inout float3 origin, inout float3 dir,
     for (uint i = 0u; i < kMaxMediumWalk && state.insideMedium && !state.terminated; ++i) {
         float freeDist = mediumSampleFreeFlight(state.mediumSigmaT, state.mediumAlbedo, state.seed);
 
-        GiHit h = traceClosestHit(origin, dir, freeDist, kMediumEpsilon);
+        GiHit h = traceClosestHit(origin, dir, freeDist, 0.0);
         if (!h.hit) {
             if (pureAbsorption) {
                 // No boundary within kInf: the absorber is unbounded along the ray (escaped via
@@ -794,6 +794,7 @@ SurfaceHit makeSurfaceHit(GiHit h, float3 wo, float coneUvFootprint = 0.0) {
     surf.coatN = f.coatN; surf.coatT = f.coatT; surf.coatB = f.coatB;
     surf.mat = mat;
     surf.wo  = wo;
+    surf.matte = (instances[h.instanceIndex].flags & kInstanceFlagMatte) != 0u;
     return surf;
 }
 
@@ -826,14 +827,15 @@ RestirSampleEval evalReservoirSample(SurfaceHit surf, uint lightIdx,
     // double-counting — same MIS the shared evalEnvNEESample applies.
     if (lightIdx == kReservoirEnv) {
         float3 wi = normalize(samplePoint);
-        float  cosI = dot(wi, surf.normal);
+        float  cosI = abs(dot(wi, surf.normal));
         if (cosI <= 0.0) return e;
-        float3 Le = sampleEnvMapLatLong(t_envMap, s_env, wi) * envLuminanceScale;
+        float3 Le = sampleEnvMapLatLong(t_envMap, s_env, wi, lensParams.environmentRotation) * envLuminanceScale;
         float3 bsdf = evalBSDF(surf.mat, surf.wo, wi,
             surf.normal, surf.T, surf.B, surf.coatN, surf.coatT, surf.coatB, surf.backface);
         // MIS: envPdf from the importance CDF; bsdfPdf from the BSDF model.
         float envPdf = evalEnvImportancePdfDir(envMarginalCdf, envConditionalCdf,
-                                                envImportanceWidth, envImportanceHeight, wi);
+                                                envImportanceWidth, envImportanceHeight,
+                                                environmentDirectionFromWorld(wi, lensParams.environmentRotation));
         float bsdfPdf = pdfBSDF(surf.mat, surf.wo, wi,
             surf.normal, surf.T, surf.B, surf.coatN, surf.coatT, surf.coatB, surf.backface);
         float misW = envPdf / max(envPdf + bsdfPdf, 1.0e-6);
@@ -857,7 +859,7 @@ RestirSampleEval evalReservoirSample(SurfaceHit surf, uint lightIdx,
     float  dist2   = dot(toLight, toLight);
     float  dist    = sqrt(max(dist2, 1.0e-12));
     float3 wi      = toLight / max(dist, 1.0e-6);
-    float  cosI    = dot(wi, surf.normal);
+    float  cosI    = abs(dot(wi, surf.normal));
     float  cosL    = dot(-wi, sampleNormal);
     if (cosI <= 0.0 || cosL <= 0.0) {
         return e;
@@ -947,7 +949,7 @@ RestirCandidate sampleEmissiveCandidate(SurfaceHit surf, inout RngState seed) {
         if (t <= 0.0) { return c; }
         float3 hp     = surf.position + wi * t;
         float3 nLight = normalize(hp - center);
-        if (dot(-wi, nLight) <= 0.0 || dot(wi, surf.normal) <= 0.0) { return c; }
+        if (dot(-wi, nLight) <= 0.0) { return c; }
         // Source pdf = P(select this sphere) × uniform-cone solid-angle pdf.
         float conePdf = 1.0 / (2.0 * kPi * oneMinusCosMax);
         c.lightIdx    = triIdx;
@@ -1001,9 +1003,10 @@ RestirCandidate sampleEnvCandidate(SurfaceHit surf, inout RngState seed) {
 
     float envPdf;
     float2 xi = float2(randFloat(seed), randFloat(seed));
-    float3 dir = sampleEnvImportanceDir(envMarginalCdf, envConditionalCdf,
-                                         envImportanceWidth, envImportanceHeight, xi, envPdf);
-    float cosI = dot(dir, surf.normal);
+    float3 mapDir = sampleEnvImportanceDir(envMarginalCdf, envConditionalCdf,
+                                            envImportanceWidth, envImportanceHeight, xi, envPdf);
+    float3 dir = environmentDirectionToWorld(mapDir, lensParams.environmentRotation);
+    float cosI = abs(dot(dir, surf.normal));
     if (cosI <= 0.0 || envPdf <= 0.0) return c;
 
     c.lightIdx     = kReservoirEnv;
@@ -1245,7 +1248,7 @@ float4 restirDiDirect(SurfaceHit primary, uint2 px, inout RngState rng) {
         float gTerm;
         float fTerm = shadowTerminatorFactor(primary.normal, primary.geoNormal, fe.wi, gTerm);
         if (fTerm > 0.0) {
-            float3 shadowOrigin = primary.position + primary.geoNormal * kRayEpsilon;
+            float3 shadowOrigin = surfaceShadowOrigin(primary, fe.wi);
             float shadowTMax;
             float misW = 1.0; // MIS weight (1.0 for emissive — no competing BSDF technique at primary)
             if (r.lightIdx == kReservoirEnv) {
@@ -1256,13 +1259,14 @@ float4 restirDiDirect(SurfaceHit primary, uint2 px, inout RngState rng) {
                 // multiplier (the luminance in p_hat cancels in W, leaving the RGB misW
                 // factor to be applied explicitly — standard ReSTIR DI §5.2 formulation).
                 float envPdf = evalEnvImportancePdfDir(envMarginalCdf, envConditionalCdf,
-                                                        envImportanceWidth, envImportanceHeight, fe.wi);
+                                                        envImportanceWidth, envImportanceHeight,
+                                                        environmentDirectionFromWorld(fe.wi, lensParams.environmentRotation));
                 float bsdfPdf = pdfBSDF(primary.mat, primary.wo, fe.wi,
                     primary.normal, primary.T, primary.B,
                     primary.coatN, primary.coatT, primary.coatB, primary.backface);
                 misW = envPdf / max(envPdf + bsdfPdf, 1.0e-6);
             } else {
-                shadowTMax = max(fe.dist - kRayEpsilon * (1.0 + dot(primary.geoNormal, fe.wi)), 0.0);
+                shadowTMax = surfaceShadowTMax(primary, fe.wi, fe.dist);
             }
             const float visibility = tracer.traceTransmittance(shadowOrigin, fe.wi, shadowTMax);
             if (visibility > 0.0) {
@@ -1293,10 +1297,12 @@ float4 restirDiDirect(SurfaceHit primary, uint2 px, inout RngState rng) {
 
 bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp, bool includePrimaryEnvNee,
                           out float3 outIndirect, out float3 outEnvNee,
-                          bool captureRe, bool disableRR, out ReconnectionCapture outRec) {
+                          bool captureRe, bool disableRR, out ReconnectionCapture outRec,
+                          out bool outMatteHoldout) {
     outIndirect = 0.0.xxx;
     outEnvNee = 0.0.xxx;
     outRec = makeEmptyReconnectionCapture();
+    outMatteHoldout = false;
     bool recHarvested = false;
     float3 recRadianceAfterXk = 0.0.xxx;
 
@@ -1309,6 +1315,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
     state.specularBounce = false;
     state.lastBsdfPdf = 0.0;
     state.passedThrough = false;
+    state.matteHoldout = false;
     state.insideMedium = false;
     state.mediumSigmaT = 0.0.xxx;
     state.mediumAlbedo = 0.0.xxx;
@@ -1379,7 +1386,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
                 EnvNeeSample envNee = evalEnvNEESample(
                     tracer, primary,
                     envMarginalCdf, envConditionalCdf,
-                    envImportanceWidth, envImportanceHeight, envEnabled, envLuminanceScale,
+                    envImportanceWidth, envImportanceHeight, envEnabled, envLuminanceScale, lensParams.environmentRotation,
                     t_envMap, s_env, state.seed, capEnvUnused);
                 sum += envNee.contribution;
             }
@@ -1423,7 +1430,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
         state.mediumAlbedo = bs.mediumAlbedo;
         state.mediumG      = bs.mediumG;
         state.mediumEta    = bs.mediumEta;
-        origin = primary.position + primary.geoNormal * (dot(bs.direction, primary.geoNormal) >= 0.0 ? kRayEpsilon : -kRayEpsilon);
+        origin = surfaceContinuationOrigin(primary.position, primary.geoNormal, bs.direction, bs.entersMedium);
         dir = normalize(bs.direction);
     } else {
         // Null interaction: resume the SAME camera ray with the continuation epsilon (a
@@ -1431,9 +1438,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
         const float3 fwd = -primary.wo;
         state.specularBounce = true;
         state.lastBsdfPdf = 1.0e30; // delta pass-through for downstream MIS weighting
-        origin = primary.position
-               + primary.geoNormal * (dot(fwd, primary.geoNormal) >= 0.0 ? kNullInteractionEpsilon
-                                                                          : -kNullInteractionEpsilon);
+        origin = numericalRayOrigin(primary.position, primary.geoNormal, fwd, kNullInteractionEpsilon);
         dir = normalize(fwd);
         state.passedThrough = true;
     }
@@ -1504,19 +1509,19 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
                        primary.mat.specularRoughAnisoIor.x < kNearSpecularRough;
     }
     for (uint iter = 0u; bounce < bounces && !state.terminated && iter < maxIters; ++iter) {
-        // A null interaction (opacity pass-through) RESUMES the ray instead of scattering it,
-        // so it uses the small continuation epsilon — the scattering guard would skip every
-        // surface within 1 mm of the cut-out (see kNullInteractionEpsilon).
-        GiHit h = traceClosestHit(origin, dir, kInf,
-                                  state.passedThrough ? kNullInteractionEpsilon : kRayEpsilon);
+        // Every secondary/null/medium origin is already offset exactly once; TMin stays zero so
+        // nearby interfaces are not skipped a second time. The primary retrace keeps kRayEpsilon.
+        GiHit h = traceClosestHit(origin, dir, kInf, 0.0);
         if (!h.hit) {
             if (envEnabled) {
-                const float3 Le = sampleEnvMapLatLong(t_envMap, s_env, dir) * envLuminanceScale;
+                const float3 Le = sampleEnvMapLatLong(t_envMap, s_env, dir, lensParams.environmentRotation) *
+                                  envLuminanceScale;
                 float misW = 1.0;
                 // Weight BSDF-to-env against the matching environment-NEE strategy.
                 if (envImportance) {
                     const float envPdf = evalEnvImportancePdfDir(
-                        envMarginalCdf, envConditionalCdf, envImportanceWidth, envImportanceHeight, dir);
+                        envMarginalCdf, envConditionalCdf, envImportanceWidth, envImportanceHeight,
+                        environmentDirectionFromWorld(dir, lensParams.environmentRotation));
                     misW = state.lastBsdfPdf / max(state.lastBsdfPdf + envPdf, 1.0e-6);
                 }
                 state.radiance += state.throughput * Le * misW;
@@ -1688,8 +1693,9 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
         integrateSurface(tracer, surf,
             emissiveTriangleCount, emissiveTriangles, emissiveCdf,
             envMarginalCdf, envConditionalCdf,
-            envImportanceWidth, envImportanceHeight, envEnabled, envLuminanceScale,
+            envImportanceWidth, envImportanceHeight, envEnabled, envLuminanceScale, lensParams.environmentRotation,
             t_envMap, s_env, lights, lensParams.analyticLightCount, state.depth != 0u, state);
+        outMatteHoldout = outMatteHoldout || state.matteHoldout;
         if (smsEnabled!=0u)
             smsAdvancePathSurface(smsPath,surf,state,h.geoNormal,uint2(h.instanceIndex,h.materialIdx),
                 remainingDepth,currentSmsReceiver);
@@ -1838,9 +1844,10 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
 }
 
 bool estimateGiSample(SurfaceHit primary, RngState seed, float adaptiveClamp,
-                      out float3 outIndirect, out float3 outEnvNee) {
+                      out float3 outIndirect, out float3 outEnvNee, out bool outMatteHoldout) {
     ReconnectionCapture recUnused = makeEmptyReconnectionCapture();
-    return estimateGiSampleCore(primary, seed, adaptiveClamp, true, outIndirect, outEnvNee, false, false, recUnused);
+    return estimateGiSampleCore(primary, seed, adaptiveClamp, true, outIndirect, outEnvNee, false, false,
+                                recUnused, outMatteHoldout);
 }
 
 /// GI2 full PT: one replayable multi-bounce indirect path candidate. Returns the
@@ -1849,17 +1856,19 @@ bool estimateGiSample(SurfaceHit primary, RngState seed, float adaptiveClamp,
 /// estimateGiSample's envNee channel (emissive scenes) or the DI reservoir
 /// (IBL-only scenes), so the path reservoir never double-counts it.
 bool traceGiPathCandidate(SurfaceHit primary, RngState seed, float adaptiveClamp, out float3 outG,
-                          out ReconnectionCapture outRec) {
+                          out ReconnectionCapture outRec, out bool outMatteHoldout) {
     float3 envNeeUnused;
-    return estimateGiSampleCore(primary, seed, adaptiveClamp, false, outG, envNeeUnused, true, false, outRec);
+    return estimateGiSampleCore(primary, seed, adaptiveClamp, false, outG, envNeeUnused, true, false, outRec,
+                                outMatteHoldout);
 }
 
 /// GI-ENH §6.2.4: replay variant — disables Russian roulette to avoid killing valid
 /// paths during spatial reuse. Roulette stays at initial sampling only.
 bool traceGiPathCandidateNoRR(SurfaceHit primary, RngState seed, float adaptiveClamp, out float3 outG,
-                              out ReconnectionCapture outRec) {
+                              out ReconnectionCapture outRec, out bool outMatteHoldout) {
     float3 envNeeUnused;
-    return estimateGiSampleCore(primary, seed, adaptiveClamp, false, outG, envNeeUnused, true, true, outRec);
+    return estimateGiSampleCore(primary, seed, adaptiveClamp, false, outG, envNeeUnused, true, true, outRec,
+                                outMatteHoldout);
 }
 
 /// GI2 full PT: primary-vertex env NEE WITHOUT the multi-bounce walk, for the
@@ -1885,7 +1894,7 @@ float3 primaryEnvNeeOnly(SurfaceHit primary, RngState seed) {
         EnvNeeSample envNee = evalEnvNEESample(
             tracer, primary,
             envMarginalCdf, envConditionalCdf,
-            envImportanceWidth, envImportanceHeight, envEnabled, envLuminanceScale,
+            envImportanceWidth, envImportanceHeight, envEnabled, envLuminanceScale, lensParams.environmentRotation,
             t_envMap, s_env, seed, capEnvUnused2);
         sum += envNee.contribution;
     }
@@ -2019,7 +2028,7 @@ bool tryReconnectionShift(SurfaceHit primary, PathReservoir neighbor, float adap
 
     // Connection visibility (C14 transmittance-aware — cut-out geometry attenuates).
     TheiaTracer tracer;
-    const float3 shadowOrigin = primary.position + primary.geoNormal * kRayEpsilon;
+    const float3 shadowOrigin = surfaceShadowOrigin(primary, wp);
     const float vis = tracer.traceTransmittance(shadowOrigin, wp, max(distXk - 2.0 * kRayEpsilon, 0.0));
     if (vis <= 0.0) {
         return false;
@@ -2168,8 +2177,8 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
     float minHopDist2 = 1.0e30;        // min_j |hop j|^2 - coincident-vertex guard
     for (uint j = 0u; j < hopCount; ++j) {
         const float3 hopDir_j = normalize(rec.hopDir[j]);
-        const float3 hopOrigin_j = hopFrom.position + hopFrom.geoNormal * kRayEpsilon;
-        GiHit hj = traceClosestHit(hopOrigin_j, hopDir_j, kInf, kRayEpsilon);
+        const float3 hopOrigin_j = surfaceContinuationOrigin(hopFrom.position, hopFrom.geoNormal, hopDir_j, false);
+        GiHit hj = traceClosestHit(hopOrigin_j, hopDir_j, kInf, 0.0);
         if (!hj.hit) {
             return false;
         }
@@ -2253,7 +2262,7 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
     }
 
     // ── Connection visibility x'_2 → x_k (C14 transmittance-aware). ──
-    const float3 shadowOrigin = surf2.position + surf2.geoNormal * kRayEpsilon;
+    const float3 shadowOrigin = surfaceShadowOrigin(surf2, wp);
     const float vis = tracer.traceTransmittance(shadowOrigin, wp, max(distXk - 2.0 * kRayEpsilon, 0.0));
     if (vis <= 0.0) {
         return false;
@@ -2381,7 +2390,7 @@ bool tryForcedNEEReconnection(SurfaceHit primary, PathReservoir neighbor, float 
 
     // Connection visibility.
     TheiaTracer tracer;
-    const float3 shadowOrigin = primary.position + primary.geoNormal * kRayEpsilon;
+    const float3 shadowOrigin = surfaceShadowOrigin(primary, wp);
     const float vis = tracer.traceTransmittance(shadowOrigin, wp, max(distXk - 2.0 * kRayEpsilon, 0.0));
     if (vis <= 0.0) {
         return false;
@@ -2460,8 +2469,12 @@ void restirPtEmit(SurfaceHit primary, uint2 px, float adaptiveClamp, inout RngSt
         const RngState candSeed = pathCandidateSeed(px, 0u);
         float3 g;
         ReconnectionCapture recL = makeEmptyReconnectionCapture();
+        bool localHoldout = false;
         const bool valid =
-            traceGiPathCandidate(primary, candSeed, adaptiveClamp, g, recL);
+            traceGiPathCandidate(primary, candSeed, adaptiveClamp, g, recL, localHoldout);
+        if (localHoldout) {
+            emitState.misc.w = 1u; // explicit primary-holdout metadata, independent of radiance
+        }
         float3 shadeScratch = 0.0.xxx; // the merge coin lives in restirPtComplete's dedicated stream now
         pathReservoirUpdate(rLocal, candSeed, g, valid, shadeScratch, recL, rng);
         // Unbiased weight of the local reservoir (neighbours merge with w = p̂·W·M).
@@ -2578,6 +2591,12 @@ ThinLensPrimaryRay pixelPrimaryRay(int3 loadCoord) {
         lensParams.lensRadius, lensParams.focusDistance, sampleDisk(randFloat2(lensSeed)));
 }
 
+bool rasterPrimaryMatte(int3 loadCoord) {
+    const uint instancePlus1 = asuint(t_giBuffer.Load(loadCoord).w);
+    return instancePlus1 != 0u &&
+           (instances[instancePlus1 - 1u].flags & kInstanceFlagMatte) != 0u;
+}
+
 // Primary-surface reconstruction shared by the emit stage (main) and the
 // uniform replay pass: camera-ray re-trace to the recorded world position with
 // the view-space G-buffer-normal fallback (transparent pixels). Returns false
@@ -2655,6 +2674,7 @@ bool buildPrimarySurface(uint2 px, out GiHit primaryHit, out SurfaceHit primary,
         primary.backface = false; // G-buffer fallback: rasterized camera-facing surface
         primary.mat = mat;
         primary.wo = wo;
+        primary.matte = (instances[primaryInstIdx].flags & kInstanceFlagMatte) != 0u;
     }
     return true;
 }
@@ -2665,9 +2685,10 @@ bool buildPrimarySurface(uint2 px, out GiHit primaryHit, out SurfaceHit primary,
 // exactly. The merge acceptance coin uses a DEDICATED per-pixel RNG stream
 // (magic 0xC7): independent uniform stream, unbiased; the loop stream's draws
 // (offsets, shift internals) stay in the emit stage and are not replayed.
-float4 restirPtComplete(uint2 px) {
+float4 restirPtComplete(uint2 px, out bool matteHoldout) {
     const uint pixelIdx = px.y * screenWidth + px.x;
     const PtEmitParams emit = t_ptParams[pixelIdx];
+    matteHoldout = emit.misc.w != 0u;
     const float adaptiveClamp = asfloat(emit.misc.y);
 
     RngState mergeRng = composeRngSeed(px, frameSampleIndex, 0xC7u, rngBaseSeed);
@@ -2720,6 +2741,7 @@ float4 restirPtComplete(uint2 px) {
                 const float4 replayed = t_replayResults[pixelIdx * kPathSpatialNeighbors + n];
                 gN = replayed.xyz;
                 vn = replayed.w > 0.0;
+                matteHoldout = matteHoldout || replayed.w == 2.0;
             }
             pathReservoirCombine(r, neighbor, gN, vn, shadeSum, mergeRng);
         }
@@ -2777,9 +2799,12 @@ void replayMain(uint3 tid : SV_DispatchThreadID) {
 
     float3 gN;
     ReconnectionCapture recNUnused = makeEmptyReconnectionCapture();
+    bool replayHoldout = false;
     const bool vn = traceGiPathCandidateNoRR(primary, pathReplaySeed(neighbor.rngKey, neighbor.rngIndex),
-                                             adaptiveClamp, gN, recNUnused);
-    t_replayResults[pixelIdx * kPathSpatialNeighbors + slot] = float4(gN, vn ? 1.0 : 0.0);
+                                             adaptiveClamp, gN, recNUnused, replayHoldout);
+    // Replay metadata: 0 invalid, 1 valid, 2 valid/invalid primary holdout. The RGB estimate
+    // remains separate; the completion pass must suppress haze and every previous contribution.
+    t_replayResults[pixelIdx * kPathSpatialNeighbors + slot] = float4(gN, replayHoldout ? 2.0 : (vn ? 1.0 : 0.0));
 }
 
 // ── Distance haze (shaders/haze.slang) ───────────────────────────────────────
@@ -2811,7 +2836,8 @@ float3 pixelHazeSky(int3 loadCoord) {
     uint envHeight = 0u;
     t_envMap.GetDimensions(envWidth, envHeight);
     return exposure * envLuminanceScale *
-           sampleEnvMapLatLongLevel(t_envMap, s_env, direction, hazeSkyLod(float(envWidth)));
+           sampleEnvMapLatLongLevel(t_envMap, s_env, direction, hazeSkyLod(float(envWidth)),
+                                    lensParams.environmentRotation);
 }
 
 /// A pixel's radiance seen through the haze; unchanged when the scene has none.
@@ -2852,7 +2878,12 @@ void combineMain(uint3 tid : SV_DispatchThreadID) {
     if (t_ptParams[pixelIdx].misc.z == 0u) {
         return; // not a path-reservoir pixel (feature off / early-out in main)
     }
-    const float4 ptResult = restirPtComplete(px);
+    bool matteHoldout = false;
+    const float4 ptResult = restirPtComplete(px, matteHoldout);
+    if (matteHoldout) {
+        hdrImage[px] = 0.0.xxxx;
+        return;
+    }
     // GI2.7: M in alpha — the emit stage left the DI reservoir's M in alpha;
     // overwrite with the combined total exactly as the fused path did.
     // Distance haze: main composited the pixel's other terms with the haze, so
@@ -2895,9 +2926,17 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (!buildPrimarySurface(px, primaryHit, primary, primaryHitValid)) {
         // No surface to shade (no view-space normal to fall back on or a non-finite
         // material): the pixel keeps the forward pass's radiance.
-        if (!background) {
+        if (rasterPrimaryMatte(loadCoord)) {
+            hdrImage[px] = 0.0.xxxx;
+        } else if (!background) {
             hazeForwardRadiance(px, loadCoord);
         }
+        return;
+    }
+    if (primary.matte) {
+        // The forward raster writes black too. Clear it here before any SMS/ReSTIR/indirect work
+        // so an opaque primary holdout cannot retain direct light or a previous frame's reservoir.
+        hdrImage[px] = 0.0.xxxx;
         return;
     }
     if (smsEnabled!=0u && !primaryHitValid) { // no synthetic SMS/ownership domain on a visibility miss
@@ -2975,6 +3014,10 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (restirPtPathEnabled != 0u) {
         RngState pathSeed = composeRngSeed(px, frameSampleIndex, 0xB7u, rngBaseSeed);
         restirPtEmit(primary, px, adaptiveClamp, pathSeed);
+        if (t_ptParams[px.y * screenWidth + px.x].misc.w != 0u) {
+            hdrImage[px] = 0.0.xxxx;
+            return;
+        }
     }
 
     float3 sumIndirect = 0.0.xxx;
@@ -2990,7 +3033,13 @@ void main(uint3 tid : SV_DispatchThreadID) {
         }
         float3 sampleIndirect;
         float3 sampleEnvNee;
-        const bool valid = estimateGiSample(primary, sampleSeed, adaptiveClamp, sampleIndirect, sampleEnvNee);
+        bool sampleMatteHoldout = false;
+        const bool valid = estimateGiSample(primary, sampleSeed, adaptiveClamp, sampleIndirect, sampleEnvNee,
+                                            sampleMatteHoldout);
+        if (sampleMatteHoldout) {
+            hdrImage[px] = 0.0.xxxx;
+            return;
+        }
         // Preserve legacy behaviour on the non-adaptive path: a single invalid sample leaves
         // the pixel's accumulated indirect value untouched. The direct term (ReSTIR DI or
         // ReSTIR PT — whichever ran above) is still composited so direct keeps converging

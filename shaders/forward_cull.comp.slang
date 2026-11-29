@@ -42,6 +42,7 @@ struct GpuInstance {
     uint  meshletCount;
     uint  geometryKind; ///< 0 = triangle mesh, 1 = analytic sphere (never drawn by mesh shader)
     float sphereRadius; ///< legacy; bounds from instanceBounds
+    uint  flags;
 };
 
 struct GpuInstanceBounds {

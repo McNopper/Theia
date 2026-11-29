@@ -109,7 +109,7 @@ RngState composePixelSeed(float4 pixelPos, uint bounceIndex) {
 }
 
 float3 sampleEnvRaw(float3 dir, float envScale) {
-    const float2 uv = dirToLatlong(dir);
+    const float2 uv = dirToLatlong(environmentDirectionFromWorld(dir, lensParams.environmentRotation));
     return envScale * max(t_envRaw.SampleLevel(s_iblLinear, uv, 0.0).xyz, 0.0.xxx);
 }
 
@@ -121,7 +121,8 @@ float evalEnvPdf(float3 dir) {
     if (!envImportanceEnabled()) {
         return 0.0;
     }
-    return evalEnvImportancePdfDir(envMarginalCdf, envConditionalCdf, envImportanceWidth, envImportanceHeight, dir);
+    return evalEnvImportancePdfDir(envMarginalCdf, envConditionalCdf, envImportanceWidth, envImportanceHeight,
+                                   environmentDirectionFromWorld(dir, lensParams.environmentRotation));
 }
 
 float3 safe3(float3 v) {
@@ -284,7 +285,7 @@ float3 evalLightWi(GpuLight light, float3 worldPos, out float3 wi) {
 /// Visibility is evaluated per sample to preserve soft-shadow penumbra quality.
 /// Lo = ∫ f(wo,wi) · L · cos_i · cos_l / r² dA   (L = light.color·intensity [cd/m²], the scene's photometric scale)
 float3 shadeRectLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 wo,
-                      float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias) {
+                      float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias, bool exiting) {
     const float3 Ln = normalize(light.direction); // emitter normal (toward scene)
 
     // Orthonormal tangent frame on the emitter plane: the canonical frame built
@@ -315,15 +316,16 @@ float3 shadeRectLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 w
             const float  distSq = dot(d, d);
             const float  dist   = sqrt(distSq);
             const float3 wi     = d / dist;
-            const float  NdotL  = max(dot(N, wi), 0.0);
-            if (NdotL <= 0.0) continue;
+            const float  NdotL  = dot(N, wi);
+            if (NdotL == 0.0) continue;
             const float cosL = max(dot(-wi, Ln), 0.0); // one-sided emission
             if (cosL <= 0.0) continue;
+            const float3 directionOrigin = dot(N, wi) >= 0.0 ? shadowOrigin : worldPos - N * shadowBias;
             const float tMax = max(dist - shadowBias, shadowBias * 2.0);
-            const float vis = traceShadowTerminator(shadowOrigin, wi, shadowBias, tMax, N, Ng);
+            const float vis = traceShadowTerminator(directionOrigin, wi, shadowBias, tMax, N, Ng);
             if (vis <= 0.0) continue;
-            acc += evalBSDF(mat, wo, wi, N, T, B, N, T, B)
-                 * (light.intensity * NdotL * cosL * dA * vis / distSq);
+            acc += evalBSDF(mat, wo, wi, N, T, B, N, T, B, exiting)
+                 * (light.intensity * abs(NdotL) * cosL * dA * vis / distSq);
         }
     }
     return acc * light.color;
@@ -332,23 +334,24 @@ float3 shadeRectLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 w
 /// Full direct-lighting contribution of one light, including shadow + BSDF.
 /// Rect lights use area integration; point/spot/directional use the point form.
 float3 shadeOneLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 wo,
-                     float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias) {
+                     float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias, bool exiting) {
     const uint lt = asuint(light.typeF);
     if (lt == kLightRect) {
-        return shadeRectLight(light, mat, worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias);
+        return shadeRectLight(light, mat, worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, exiting);
     }
 
     float3 wi;
     const float3 Li = evalLightWi(light, worldPos, wi);
     if (dot(Li, Li) < 1e-12) return 0..xxx;
-    const float NdotL = max(dot(N, wi), 0.0);
-    if (NdotL <= 0.0) return 0..xxx;
+    const float NdotL = dot(N, wi);
+    if (NdotL == 0.0) return 0..xxx;
+    const float3 directionOrigin = NdotL >= 0.0 ? shadowOrigin : worldPos - N * shadowBias;
     const float tMax = (lt == kLightDirectional)
         ? 1e16
         : max(length(light.position - worldPos) - light.halfWidth - shadowBias, shadowBias * 2.0);
-    const float vis = traceShadowTerminator(shadowOrigin, wi, shadowBias, tMax, N, Ng);
+    const float vis = traceShadowTerminator(directionOrigin, wi, shadowBias, tMax, N, Ng);
     if (vis <= 0.0) return 0..xxx;
-    return evalBSDF(mat, wo, wi, N, T, B, N, T, B) * Li * NdotL * vis;
+    return evalBSDF(mat, wo, wi, N, T, B, N, T, B, exiting) * Li * abs(NdotL) * vis;
 }
 
 struct RayHitData {
@@ -478,7 +481,7 @@ float3 shadeHitRadianceWithWo(RayHitData hit, float3 wo, float shadowBias) {
         if (skipRectLights && i >= lensParams.analyticLightCount && asuint(lights[i].typeF) == kLightRect) {
             continue;
         }
-        directLo += shadeOneLight(lights[i], mat, hit.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias);
+        directLo += shadeOneLight(lights[i], mat, hit.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !hit.frontFace);
     }
 
     // Indirect lighting is supplied by the RT-GI compute stage; the forward pass emits
@@ -763,13 +766,13 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
                 const uint i = tileLightIndices[tileId * kMaxLightsPerTile + j];
                 if (i >= lightCount) continue;
                 if (skipRectLightsT && i >= lensParams.analyticLightCount && asuint(lights[i].typeF) == kLightRect) continue;
-                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias);
+                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace);
             }
         } else {
             // Fallback: evaluate all lights (used when light culler hasn't run).
             for (uint i = 0; i < lightCount; ++i) {
                 if (skipRectLightsT && i >= lensParams.analyticLightCount && asuint(lights[i].typeF) == kLightRect) continue;
-                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias);
+                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace);
             }
         }
         // Indirect lighting (diffuse/specular/env bounce) is supplied entirely by the
@@ -777,6 +780,9 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
     }
     // Emission (self-luminous surfaces, e.g. Cornell box ceiling lamp geometry).
     float3 Lo = directLo + indirectLo + emission;
+    if ((instances[input.instanceIdx].flags & kInstanceFlagMatte) != 0u) {
+        Lo = 0.0.xxx; // opaque primary holdout; the GI pass also clears its own contributions
+    }
 
     // Carry an indirect-light weight in alpha so post-fx can damp ambient/IBL
     // without dimming direct lighting. The tone mapper ignores alpha.

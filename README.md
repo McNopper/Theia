@@ -416,8 +416,9 @@ the material is evaluated on the rasterized primary:
 
 Scenes are rendered scene-referred in the working colour space the scene selects
 (`working_color_space`, linear Rec.2020 or linear Rec.709). Exposure follows EV100 (`ev100`), the
-environment map is scaled by `environment_unit_nits`, and tone mapping (AgX, ACES, Reinhard, Hable)
-and display output (SDR, HDR10, scRGB) are shared Harmonia stages; see
+environment map is scaled by `environment_unit_nits`. Its `environment_rotation` quaternion (xyzw)
+rotates map-local directions into world space: sky/radiance/PDF lookups use the inverse and CDF
+samples use the forward rotation. Tone mapping (AgX, ACES, Reinhard, Hable) and display output (SDR, HDR10, scRGB) are shared Harmonia stages; see
 [Harmonia's README](../Harmonia/README.md#scope). A capture writes the scene-referred, untonemapped
 EXR and a PNG produced by the same tone-mapping stage the window uses.
 
@@ -551,7 +552,9 @@ format (`.scene.toml`, `.materials.toml`, OBJ geometry, TOML presets) is describ
 Theia has one requirement of its own: a scene must contain a camera placement, that is a `[camera]`
 table with `translate` and a rotation, inline or through a preset that provides both. Harmonia's
 scene loader rejects a scene without one; a preset that only sets `vertical_field_of_view` or
-`ev100` does not satisfy the requirement.
+`ev100` does not satisfy the requirement. An instance/node with `matte = true` is an opaque primary
+camera holdout: its raster direct/emissive output and GI contributions are black, while secondary
+and shadow visibility remain. Partially opaque matte materials are rejected.
 
 | Use | Scenes |
 |-----|--------|

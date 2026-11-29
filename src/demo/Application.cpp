@@ -405,7 +405,7 @@ bool Application::onSceneLoaded(const harmonia::scene::SceneLoader::SceneConfig&
     const std::uint32_t cdfW = hasEnv ? iblProbe()->cdfWidth() : 0u;
     const std::uint32_t cdfH = hasEnv ? iblProbe()->cdfHeight() : 0u;
 
-    m_renderer->setEnvironment(envView, envNits);
+    m_renderer->setEnvironment(envView, envNits, sceneConfig.environmentRotation);
     m_renderer->setEnvImportanceSampling(marginalCdf, conditionalCdf, cdfW, cdfH);
     m_renderer->setHasEnvironment(hasEnv);
 
@@ -421,7 +421,8 @@ bool Application::onSceneLoaded(const harmonia::scene::SceneLoader::SceneConfig&
     m_env.cdfWidth = cdfW;
     m_env.cdfHeight = cdfH;
     if (hasEnv) {
-        m_renderer->setSunShadow(iblProbe()->sunDirection(), iblProbe()->sunStrength());
+        m_renderer->setSunShadow(sceneConfig.environmentRotation * iblProbe()->sunDirection(),
+                                 iblProbe()->sunStrength());
     } else {
         m_renderer->setSunShadow(sm::float3(0.0f, 1.0f, 0.0f), 0.0f);
     }

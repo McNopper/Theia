@@ -326,6 +326,7 @@ void Scene::buildGpuInstances() {
             .meshletCount = gpu.meshletCount,
             .geometryKind = gpu.geometryKind,
             .sphereRadius = gpu.sphereRadius,
+            .flags = inst.flags,
         });
         m_instanceBounds.push_back(worldBounds(inst));
     }

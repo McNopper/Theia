@@ -22,7 +22,7 @@
 
 namespace theia {
 
-/// Theia (rasterizer) per-instance GPU layout (std430, 36 bytes). The mesh-shader path
+/// Theia (rasterizer) per-instance GPU layout (std430, 40 bytes). The mesh-shader path
 /// draws meshlets, so this carries the mesh's meshlet range. The ranges come from the
 /// referenced unique mesh (shared across instances); object→world placement is the
 /// per-instance transform (instanceTransformBuffer), read in the mesh shader.
@@ -36,9 +36,10 @@ struct GpuInstance {
     std::uint32_t meshletCount = 0;  ///< number of meshlets for this mesh
     std::uint32_t geometryKind = 0;  ///< 0 = triangle mesh, 1 = sphere
     float sphereRadius = 0.0f;
+    std::uint32_t flags = 0; ///< kInstanceFlag*
 };
 static_assert(std::is_trivially_copyable_v<GpuInstance>);
-static_assert(sizeof(GpuInstance) == 36);
+static_assert(sizeof(GpuInstance) == 40);
 
 /// Per-instance world-space AABB for GPU-driven frustum culling (GpuCullPass).
 /// Separate from GpuInstance so culling reads a compact, cache-friendly layout.
