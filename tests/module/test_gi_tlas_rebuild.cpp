@@ -264,7 +264,7 @@ values = [-2.0, 0.75, 0.0, 2.0, 0.75, 0.0]
     /// pixels that point above the floor), so the stage's own re-trace decides
     /// which surface is in front.
     void recordFrame(std::uint32_t index) {
-        const float tangent = std::tan(43.0F * std::numbers::pi / 360.0F);
+        const float tangent = std::tan(43.0F * std::numbers::pi_v<float> / 360.0F);
         const float aspect = float(kExtent.width) / float(kExtent.height);
         const sm::float3 forward = sm::normalize(sm::float3(0, 0.5F, 0) - camera);
         const sm::float3 right = sm::normalize(sm::cross(forward, sm::float3(0, 1, 0)));

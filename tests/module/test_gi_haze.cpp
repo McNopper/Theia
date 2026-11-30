@@ -168,7 +168,7 @@ class GiHazeFixture : public RtFixture {
 
     /// What the rasterizer records for a pixel, and which family the pixel is.
     Ray rayOf(std::uint32_t x, std::uint32_t y) const {
-        const float tangent = std::tan(43.0F * std::numbers::pi / 360.0F);
+        const float tangent = std::tan(43.0F * std::numbers::pi_v<float> / 360.0F);
         const float aspect = float(kExtent.width) / float(kExtent.height);
         const sm::float3 forward = sm::normalize(sm::float3(0, 0.5F, 0) - camera);
         const sm::float3 right = sm::normalize(sm::cross(forward, sm::float3(0, 1, 0)));

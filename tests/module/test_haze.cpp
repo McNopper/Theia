@@ -43,27 +43,27 @@ struct Segment {
     bool active = true; ///< the medium of the segment is a haze (else its optical depth is 0)
 };
 
-[[nodiscard]] Segment segment(sm::float3 a, sm::float3 b) {
+[[nodiscard]] Segment segment(sm::float3 a, sm::float3 b) noexcept {
     return Segment{.a = a, .b = b};
 }
 
 /// A segment of the probe scene: from the camera to @p b.
-[[nodiscard]] Segment probe(sm::float3 b) {
+[[nodiscard]] Segment probe(sm::float3 b) noexcept {
     return segment(kProbeCamera, b);
 }
 
 /// A horizontal segment at height zero.
-[[nodiscard]] Segment ground(float length) {
+[[nodiscard]] Segment ground(float length) noexcept {
     return segment(sm::float3{0.0F, 0.0F, 0.0F}, sm::float3{length, 0.0F, 0.0F});
 }
 
 /// A vertical segment from @p from to @p to metres.
-[[nodiscard]] Segment vertical(float from, float to) {
+[[nodiscard]] Segment vertical(float from, float to) noexcept {
     return segment(sm::float3{0.0F, from, 0.0F}, sm::float3{0.0F, to, 0.0F});
 }
 
 /// The medium is no haze: no density, or no scale height.
-[[nodiscard]] Segment inactive(Segment s, float density, float height) {
+[[nodiscard]] Segment inactive(Segment s, float density, float height) noexcept {
     s.active = false;
     s.density = density;
     s.height = height;

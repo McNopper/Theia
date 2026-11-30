@@ -2611,6 +2611,9 @@ bool rasterPrimaryMatte(int3 loadCoord) {
 // usable normal, non-finite material). Deterministic —
 // both stages construct identical SurfaceHits.
 bool buildPrimarySurface(uint2 px, out GiHit primaryHit, out SurfaceHit primary, out bool primaryHitValid) {
+    primaryHit = {};
+    primary = {};
+    primaryHitValid = false;
     const int3 loadCoord = int3(int(px.x), int(px.y), 0);
 
     const float4 giSample = t_giBuffer.Load(loadCoord);

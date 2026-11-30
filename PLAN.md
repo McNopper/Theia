@@ -29,9 +29,10 @@ which metric catches which failure) belongs to Harmonia:
 
 - Current release: v1.0.0-pre-alpha (2026-11-28), with Aether and Harmonia pinned to
   v1.0.0-pre-alpha.
-- The consolidated OpenPBR checkpoint uses Harmonia `5382dc50f4e2df054e96e7821d0f65d6ce7bae4a`.
-  Ordinary-PT parity passes 15/15 scenes with unchanged limits; official-image alignment and the
-  documented coat-furnace and Adobe case-13 diagnostics remain open. The next sampling-policy and
+- The consolidated OpenPBR checkpoint uses Harmonia `2c61f6fdab896bc776832990034a402d7e97b0f2`.
+  The pre-glossy-base ordinary-PT parity passed 15/15 scenes with unchanged limits; it must be
+  refreshed for the current correction. Official-image alignment and the documented coat-furnace
+  and Adobe case-13 diagnostics remain open, so release is blocked. The next sampling-policy and
   variance work is listed below and in Harmonia's `PLAN.md`.
 - The dense-scene animation-scaling investigation is open with Harmonia and Aether; the other
   remaining work is listed under [Roadmap](#roadmap) and [Known limitations](#known-limitations).

@@ -51,9 +51,10 @@ theia::Scene makeGridScene(const harmonia::DeviceContext& ctx, const harmonia::c
     harmonia::scene::MeshData box = harmonia::scene::ProceduralGeometry::makeBox(sm::float3(0.4F));
     const std::uint32_t mesh = scene.addMesh(ctx, pool, std::move(box), harmonia::scene::MeshOpacity{}, "test.grid");
     EXPECT_NE(mesh, std::numeric_limits<std::uint32_t>::max());
+    const int gridHalf = static_cast<int>(kGrid) / 2;
     for (std::uint32_t i = 0; i < kInstanceCount; ++i) {
-        const auto x = static_cast<float>(static_cast<int>(i % kGrid) - static_cast<int>(kGrid) / 2);
-        const auto y = static_cast<float>(static_cast<int>(i / kGrid) - static_cast<int>(kGrid) / 2);
+        const auto x = static_cast<float>(static_cast<int>(i % kGrid) - gridHalf);
+        const auto y = static_cast<float>(static_cast<int>(i / kGrid) - gridHalf);
         const std::uint32_t placed =
             scene.addInstance(mesh, harmonia::scene::Transform{.translation = {2.0F * x, 2.0F * y, 0.0F}}, material);
         EXPECT_NE(placed, std::numeric_limits<std::uint32_t>::max()) << "instance " << i;

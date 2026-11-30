@@ -171,11 +171,11 @@ void ForwardRenderer::recordFrame(VkCommandBuffer cmd) {
     updateSceneDescriptors(cmd);
 
     struct LensGpu {
-        float radius;
-        float focusDistance;
-        std::uint32_t lightCount;
-        std::uint32_t analyticLightCount;
-        sm::quaternion environmentRotation;
+        float radius = 0.0F;
+        float focusDistance = 0.0F;
+        std::uint32_t lightCount = 0U;
+        std::uint32_t analyticLightCount = 0U;
+        sm::quaternion environmentRotation{};
     };
     static_assert(sizeof(LensGpu) == 32);
     if (!m_lensBuffer.isValid()) {
