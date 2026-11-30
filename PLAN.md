@@ -29,9 +29,10 @@ which metric catches which failure) belongs to Harmonia:
 
 - Current release: v1.0.0-pre-alpha (2026-11-28), with Aether and Harmonia pinned to
   v1.0.0-pre-alpha.
-- The OpenPBR Shader Playground checkpoint uses Harmonia `2adbe85486007fecdc06c59becc2c0d793326938`;
-  its shared tests pass, but the external MeetMAT/title parity budgets still fail. The next
-  sampling-policy and variance work is listed below and in Harmonia's `PLAN.md`.
+- The consolidated OpenPBR checkpoint uses Harmonia `5382dc50f4e2df054e96e7821d0f65d6ce7bae4a`.
+  Ordinary-PT parity passes 15/15 scenes with unchanged limits; official-image alignment and the
+  documented coat-furnace and Adobe case-13 diagnostics remain open. The next sampling-policy and
+  variance work is listed below and in Harmonia's `PLAN.md`.
 - The dense-scene animation-scaling investigation is open with Harmonia and Aether; the other
   remaining work is listed under [Roadmap](#roadmap) and [Known limitations](#known-limitations).
 - The interactive path tracer runs ReSTIR PT: one multi-bounce path reservoir for the indirect term,
@@ -52,7 +53,7 @@ slang-math, Aether, Harmonia, Theia. Estimator work that touches both renderers 
 
 | Item | State | Notes |
 |------|-------|-------|
-| OpenPBR Shader Playground parity and sampling policy | In progress | Fresh 320×240, 256-sample/frame results after Harmonia `2adbe85`: title SSIM 0.568611 (other limits pass); MeetMAT default mean 277.663, Rel-MSE 61571.04, SSIM 0.389465. Classic `--no-restir-pt --no-restir-di` reduces MeetMAT to 58.979, 139.477 and 0.385747. First explain classic-estimator visibility/camera residuals and ReSTIR firefly ownership at higher frames; do not call the default policy converged. A Theia-only RGB transparent-shadow policy may be evaluated only with explicit bias/parity documentation; it must not alter Hyperion's exact path |
+| OpenPBR Shader Playground parity and sampling policy | In progress | The consolidated ordinary-PT manifest passes 15/15 with unchanged limits. The four clean native comparisons are Hyperion-versus-official evidence, not Theia-versus-official acceptance: Title SSIM/MAE 0.533562/22.713, MeetMAT 0.428180/23.733, top-down 0.500002/29.474 and scissors/mug 0.598235/24.562. Official-scene alignment and default sampling-policy convergence remain open; no Theia-only transparent-shadow bias is adopted |
 | Per-frame bounds for skinned and morphed meshes | Not started | Restores frustum and occlusion culling for deforming meshes (see the known limitations) |
 | Per-vertex deformation in the motion vectors | Not started | Removes TAA ghosting on fast deformation in the window |
 | Temporal reuse of the path reservoir without recursion bias | Optional, not started | The only accepted way to give the path reservoir temporal memory: an unbiased form such as GRIS pairwise MIS with canonical-sample accounting. It would also remove the recursion bias of the direct-light reservoir's temporal merge. A plain streamed temporal merge is ruled out (see the baselines) |
