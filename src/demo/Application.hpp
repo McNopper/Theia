@@ -46,6 +46,9 @@ class Application final : public harmonia::app::App,
     /// A4: toggle ReSTIR DI spatiotemporal reservoir resampling (default on). When off the
     /// forward pass keeps ownership of emissive direct lighting (bit-identical pre-A4 path).
     void setRestirDiEnabled(bool enabled) noexcept { m_useRestirDi = enabled; }
+    /// Diagnostic: toggle only the previous-frame merge in legacy ReSTIR DI.
+    /// Initial candidates, final normalization and every PT path stay unchanged.
+    void setRestirDiTemporalEnabled(bool enabled) noexcept { m_useRestirDiTemporal = enabled; }
     /// GI2: toggle ReSTIR PT Enhanced — the unified DI+GI path reservoir (default on).
     /// Mutually exclusive with ReSTIR DI: when PT is on, DI is forced off and the path
     /// integrator owns primary emissive NEE (Hyperion bit-identical in expectation).
@@ -109,6 +112,8 @@ class Application final : public harmonia::app::App,
     void onSceneFrameReady(VkCommandBuffer cmd) noexcept override;
 
   private:
+    friend struct ApplicationRestirDiTemporalTestPeer;
+
     struct CameraMatrices {
         sm::float4x4 proj;
         sm::float4x4 view;
@@ -171,6 +176,8 @@ class Application final : public harmonia::app::App,
     /// lighting (default on). When active the forward pass skips its emissive-derived
     /// rect lights (setRestirDiActive) so GiPass owns that term without double-counting.
     bool m_useRestirDi = true;
+    /// Diagnostic switch for restirDiDirect's temporal merge only (default on).
+    bool m_useRestirDiTemporal = true;
     /// GI2: ReSTIR PT Enhanced — unified DI+GI path reservoir (default on). Mutually
     /// exclusive with m_useRestirDi: when PT is active the path integrator owns primary
     /// emissive NEE and ReSTIR DI is skipped. The forward pass's rect-light skip is

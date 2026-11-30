@@ -25,6 +25,7 @@ set(THEIA_MODULE_TEST_SOURCES
     module/test_haze.cpp
     module/test_gi_haze.cpp
     module/test_push_constants.cpp
+    module/test_restir_di_temporal.cpp
 )
 
 add_executable(theia_module_tests ${THEIA_MODULE_TEST_SOURCES})
@@ -50,7 +51,10 @@ unset(COMPILE_SLANG_EXTRA_DEPENDS)
 unset(COMPILE_SLANG_SHADER_ROOT)
 unset(COMPILE_SLANG_EXTRA_INCLUDE_DIRS)
 add_dependencies(theia_module_tests theia_sms_test_shaders)
-target_compile_definitions(theia_module_tests PRIVATE THEIA_TEST_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders")
+target_compile_definitions(theia_module_tests PRIVATE
+    THEIA_TEST_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+    THEIA_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
 target_link_libraries(theia_module_tests
     PRIVATE
         theia_demo

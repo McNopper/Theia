@@ -318,6 +318,7 @@ set(THEIA_DEMO_SOURCES
     src/demo/ApplicationCompute.cpp
     src/demo/ApplicationInput.cpp
     src/demo/EnvImportanceResources.hpp
+    src/demo/RestirDiCli.hpp
     src/demo/ViewAccumulation.hpp
 )
 

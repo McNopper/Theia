@@ -446,7 +446,8 @@ These flags are read in `src/demo/main.cpp`.
 | `--sms-mode off\|local\|reuse` | `local` | Manifold sampling: `off` is plain path tracing, `local` evaluates one independent receiver chain per pixel, `reuse` adds a temporal merge and spatial reservoir reuse (experimental) |
 | `--no-restir-pt` | ReSTIR PT on | Falls back to the direct-light reservoir alone (temporal reuse only) and the classic per-sample multi-bounce walk |
 | `--no-restir-pt-path` | on | Keeps ReSTIR PT but replaces the path reservoir with the classic per-sample multi-bounce walk |
-| `--no-restir-di` | on | Disables the direct-light reservoir. It has no effect while ReSTIR PT is on, because that reservoir already holds the direct-light candidates. Together with `--no-restir-pt`, the forward pass's rect lights remain the only emissive direct lighting |
+| `--no-restir-di` | on | Disables the direct-light reservoir. It has no effect while ReSTIR PT is on, because that reservoir already holds the direct-light candidates. Together with `--no-restir-pt`, the forward pass's rect lights remain the only emissive direct lighting; on IBL-only scenes the ordinary path retains primary environment NEE |
+| `--no-restir-di-temporal` | temporal merge on | Diagnostic: disables only the previous-frame merge in `restirDiDirect`; initial candidates, primary environment NEE, visibility and final normalization stay unchanged. This also applies to the direct reservoir used by ReSTIR PT; PT's spatial reuse remains enabled |
 | `--taa`, `--no-taa` | on | TAA in the interactive window. `--taa` combined with `--output` is rejected (exit code 2), because TAA would double-filter the accumulation |
 | `--no-camera-jitter` | jitter on | Disables the sub-pixel camera jitter in the interactive window; ignored in a capture |
 

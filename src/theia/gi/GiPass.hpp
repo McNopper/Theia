@@ -120,6 +120,9 @@ class GiPass {
         /// buffers are untouched and behaviour is bit-identical to the pre-A4 path.
         /// Mutually exclusive with useRestirPt: when PT is on, DI is forced off.
         bool useRestirDi = true;
+        /// Diagnostic: enable only restirDiDirect's previous-frame temporal merge.
+        /// Initial candidates, spatial reuse, final normalization and ReSTIR PT are unchanged.
+        bool useRestirDiTemporal = true;
         /// GI2: ReSTIR PT Enhanced — unified DI+GI path reservoir (default on). When
         /// true the primary vertex's emissive-triangle NEE runs through the shared path
         /// integrator (the same estimator Hyperion uses → bit-identical in expectation).
@@ -203,6 +206,12 @@ class GiPass {
     [[nodiscard]] VkResult recordContinuation(VkCommandBuffer cmd) noexcept;
 
   private:
+    friend struct GiPassRestirDiTemporalTestPeer;
+
+    [[nodiscard]] static std::uint32_t restirDiTemporalPushValue(const FrameParams& params) noexcept {
+        return params.useRestirDiTemporal ? 1u : 0u;
+    }
+
     struct GiPushConstants {
         sm::float4x4 view{1.0f};
         sm::float4x4 prevViewProj{1.0f}; ///< GI2: prev-frame VP for inline temporal reprojection
@@ -223,9 +232,9 @@ class GiPass {
         std::uint32_t hasGradientVariance = 0;     ///< A3(b): 1 when a real A-SVGF guide is bound
         std::uint32_t giAdaptiveMaxSamples =
             1; ///< c1: max GI samples/pixel (1 = adaptive sampling off / behavior-preserving)
-        std::uint32_t restirDiEnabled = 0; ///< A4: 1 = spatiotemporal reservoir DI; 0 = bit-identical fallback
-        std::uint32_t restirDiSpatial = 0; ///< A4: 1 = enable spatial reuse (default 0 = initial+temporal only)
-        std::uint32_t restirHasMotion = 0; ///< A4: 1 = real motion image bound; 0 = dummy (skip reprojection)
+        std::uint32_t restirDiEnabled = 0;         ///< A4: 1 = spatiotemporal reservoir DI; 0 = bit-identical fallback
+        std::uint32_t restirDiSpatial = 0;         ///< A4: 1 = enable spatial reuse (default 0 = initial+temporal only)
+        std::uint32_t restirDiTemporalEnabled = 1; ///< Diagnostic: 1 = merge previous DI reservoir; 0 = skip it
         std::uint32_t restirPtEnabled =
             0; ///< GI2: 1 = ReSTIR PT (path integrator owns primary emissive NEE); 0 = legacy DI path
         std::uint32_t restirPtPathEnabled = 0; ///< GI2 full PT: 1 = multi-bounce path reservoir owns the indirect walk

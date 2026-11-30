@@ -2,6 +2,7 @@
 #include <utility>
 
 #include "demo/Application.hpp"
+#include "demo/RestirDiCli.hpp"
 #include "harmonia/core/Logger.hpp"
 
 namespace {
@@ -20,7 +21,7 @@ int main(int argc, char* const argv[]) {
     config.sceneFile = "cornell_classic.scene.toml";
 
     bool cameraJitterEnabled = true;
-    bool restirDiEnabled = true;
+    theia::RestirDiCliOptions restirDiOptions{};
     // GI2: ReSTIR PT Enhanced — unified DI+GI path reservoir (default on). Mutually
     // exclusive with ReSTIR DI (the unified reservoir absorbs the separate DI path).
     // `--no-restir-pt` falls back to the legacy ReSTIR DI direct-illumination path.
@@ -61,8 +62,7 @@ int main(int argc, char* const argv[]) {
             cameraJitterEnabled = false;
             continue;
         }
-        if (arg == "--no-restir-di") {
-            restirDiEnabled = false;
+        if (theia::applyRestirDiCliArg(arg, restirDiOptions)) {
             continue;
         }
         if (arg == "--no-restir-pt") {
@@ -110,7 +110,8 @@ int main(int argc, char* const argv[]) {
 
     theia::Application app;
     app.setCameraJitterEnabled(cameraJitterEnabled);
-    app.setRestirDiEnabled(restirDiEnabled);
+    app.setRestirDiEnabled(restirDiOptions.restirDiEnabled);
+    app.setRestirDiTemporalEnabled(restirDiOptions.restirDiTemporalEnabled);
     app.setRestirPtEnabled(restirPtEnabled);
     app.setRestirPtPathEnabled(restirPtPathEnabled);
     app.setSmsMode(smsMode);

@@ -56,7 +56,7 @@ cbuffer GiPC {
     uint     giAdaptiveMaxSamples;         // c1: max GI samples/pixel for variance-guided adaptive sampling (1 = off)
     uint     restirDiEnabled;              // A4: 1 = spatiotemporal reservoir DI; 0 = no ReSTIR direct (bit-identical fallback)
     uint     restirDiSpatial;              // A4: 1 = enable spatial reuse pass (default 0 = initial+temporal only)
-    uint     restirHasMotion;              // A4: 1 = t_motionVectors is a real motion image; 0 = dummy (skip reprojection)
+    uint     restirDiTemporalEnabled;      // Diagnostic: 1 = merge the previous DI reservoir; 0 = skip temporal reuse
     uint     restirPtEnabled;              // GI2: 1 = ReSTIR PT — path integrator owns primary emissive NEE; 0 = legacy DI path
     uint     restirPtPathEnabled;          // GI2 full PT: 1 = multi-bounce path reservoir owns the indirect walk
     uint     fireflyClampEnabled;          // 1 = presentation firefly clamp (interactive default);
@@ -1103,7 +1103,7 @@ float4 restirDiDirect(SurfaceHit primary, uint2 px, inout RngState rng) {
     }
 
     // ── Temporal reuse: reproject via prevViewProj, merge the previous reservoir. ──
-    {
+    if (restirDiTemporalEnabled != 0u) {
         // GI2 Phase 3: inline temporal reprojection — compute where THIS pixel's world
         // position was on the previous frame's screen, directly from prevViewProj.
         // Replaces the binding-18 motion-vector load (which was always nulled because
@@ -1294,6 +1294,12 @@ float4 restirDiDirect(SurfaceHit primary, uint2 px, inout RngState rng) {
 /// is kept separate from `outIndirect` so the firefly clamp never biases the sun term.
 #include "gi_sms.slang"
 
+/// The path owns primary environment NEE on emissive-lit scenes (whose DI reservoir
+/// samples only triangles) and whenever the DI reservoir is inactive. Only an IBL-only
+/// scene with an active DI reservoir moves the environment term into that reservoir.
+bool primaryPathOwnsEnvironmentNee(uint emissiveCount, uint directReservoirActive) {
+    return emissiveCount > 0u || directReservoirActive == 0u;
+}
 
 bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp, bool includePrimaryEnvNee,
                           out float3 outIndirect, out float3 outEnvNee,
@@ -1370,16 +1376,17 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
     //   • Emissive-lit scenes (emissiveTriangleCount > 0): env NEE stays here —
     //     4 independent samples with own shadow rays + MIS (better for occluded env,
     //     matches v0.7.0 behaviour). The reservoir only handles emissive triangles.
-    //   • IBL-only scenes (emissiveTriangleCount == 0): env NEE moved to the reservoir
-    //     (restirDiDirect) — giving it spatial+temporal reuse for the first time.
-    // The gate is the scene property emissiveTriangleCount, not a knob.
+    //   • IBL-only scenes (emissiveTriangleCount == 0): env NEE moves to the reservoir
+    //     (restirDiDirect) when that reservoir is active. If the reservoir is disabled or
+    //     unavailable, the ordinary path retains primary env NEE instead of dropping it.
+    // Ownership is selected by the scene type and reservoir-active state, never a content knob.
     // GI2 full PT: path-reservoir candidates pass includePrimaryEnvNee = false — the
     // env NEE term is owned outside the walk, so the reservoir never double-counts it.
     NeeEventCapture capEnvUnused;
     float3 primaryEnvNee = 0.0.xxx;
     if (!primaryPassThrough) {
         if (smsEnabled!=0u) primarySmsReceiver=smsCapturePathReceiver(smsPath,primary.mat,maxDepth);
-        if (includePrimaryEnvNee && envImportance && emissiveTriangleCount > 0u) {
+        if (includePrimaryEnvNee && envImportance && primaryPathOwnsEnvironmentNee(emissiveTriangleCount, restirDiEnabled)) {
             float3 sum = 0.0.xxx;
             const uint count = 4u;
             for (uint i = 0u; i < count; ++i) {
@@ -1873,13 +1880,13 @@ bool traceGiPathCandidateNoRR(SurfaceHit primary, RngState seed, float adaptiveC
 
 /// GI2 full PT: primary-vertex env NEE WITHOUT the multi-bounce walk, for the
 /// path-reservoir mode. Mirrors the opacity gate + 4-sample env NEE block of
-/// estimateGiSampleCore exactly (emissive-lit scenes only; IBL-only scenes route
-/// env through the DI reservoir). The opacity pass-through draw is independent
-/// from the path candidates' — marginally unbiased per term.
+/// estimateGiSampleCore exactly. Emissive scenes retain path-owned environment NEE;
+/// IBL-only scenes use it here only when the DI reservoir is inactive. The opacity
+/// pass-through draw is independent from the path candidates' — marginally unbiased per term.
 float3 primaryEnvNeeOnly(SurfaceHit primary, RngState seed) {
     const bool envEnabled = (hasEnvMap != 0u);
     const bool envImportance = envEnabled && envImportanceWidth > 0u && envImportanceHeight > 0u;
-    if (!envImportance || emissiveTriangleCount == 0u) {
+    if (!envImportance || !primaryPathOwnsEnvironmentNee(emissiveTriangleCount, restirDiEnabled)) {
         return 0.0.xxx;
     }
     TheiaTracer tracer;

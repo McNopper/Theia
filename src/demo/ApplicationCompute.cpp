@@ -60,6 +60,7 @@ GiPass::FrameParams Application::buildGiFrameParams(const sm::float4x4& view,
     gp.gradientVarianceView = denoiserGradientImageView();
     gp.adaptiveMaxSamples = 4;
     gp.useRestirDi = m_useRestirDi && !m_useRestirPt;
+    gp.useRestirDiTemporal = m_useRestirDiTemporal;
     gp.useRestirPt = m_useRestirPt;
     gp.useRestirPtPath = m_useRestirPtPath && m_useRestirPt;
     gp.fireflyClampEnabled = !m_pureEstimatorCapture;

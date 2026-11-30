@@ -1,8 +1,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <slang-math/slang-math.hpp>
+#include <string>
 #include <vector>
 
 #include "harmonia/utils/Rng.hpp"
@@ -162,4 +166,45 @@ TEST(TheiaEnvSamplingContract, BalanceHeuristicIsBoundedAndSymmetric) {
     EXPECT_LE(b, 1.0F);
     EXPECT_NEAR(a + b, 1.0F, 1.0e-6F);
     EXPECT_FLOAT_EQ(balanceHeuristic(0.0F, 0.0F), 0.0F);
+}
+
+TEST(TheiaEnvSamplingContract, PrimaryEnvironmentPathSharesDisabledReservoirOwnership) {
+    const std::filesystem::path path = std::filesystem::path(THEIA_SOURCE_DIR) / "shaders" / "gi.comp.slang";
+    std::ifstream input(path);
+    ASSERT_TRUE(input.is_open()) << path;
+    const std::string source{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+
+    // Both the classic walk and the full-PT primary-only helper must make the same
+    // ownership decision. Otherwise a valid path reservoir combined with an inactive
+    // DI reservoir still drops IBL-only primary environment NEE.
+    const std::size_t definition = source.find("bool primaryPathOwnsEnvironmentNee(");
+    ASSERT_NE(definition, std::string::npos);
+    const std::size_t open = source.find('{', definition);
+    ASSERT_NE(open, std::string::npos);
+    const std::size_t close = source.find('}', open);
+    ASSERT_NE(close, std::string::npos);
+    const std::string body = source.substr(open, close - open);
+    EXPECT_NE(body.find("emissiveCount > 0u"), std::string::npos) << body;
+    EXPECT_NE(body.find("directReservoirActive == 0u"), std::string::npos) << body;
+    EXPECT_NE(body.find("||"), std::string::npos) << body;
+
+    const std::string call = "primaryPathOwnsEnvironmentNee(emissiveTriangleCount, restirDiEnabled)";
+    std::size_t count = 0;
+    std::size_t position = 0;
+    while ((position = source.find(call, position)) != std::string::npos) {
+        ++count;
+        position += call.size();
+    }
+    EXPECT_EQ(count, 2U) << "classic core and primaryEnvNeeOnly must share the predicate";
+
+    const std::size_t classic = source.find("bool estimateGiSampleCore(");
+    const std::size_t primaryOnly = source.find("float3 primaryEnvNeeOnly(");
+    ASSERT_NE(classic, std::string::npos);
+    ASSERT_NE(primaryOnly, std::string::npos);
+    const std::size_t classicCall = source.find(call, classic);
+    ASSERT_NE(classicCall, std::string::npos);
+    EXPECT_LT(classicCall, primaryOnly);
+    const std::size_t primaryOnlyCall = source.find(call, classicCall + call.size());
+    ASSERT_NE(primaryOnlyCall, std::string::npos);
+    EXPECT_GT(primaryOnlyCall, primaryOnly);
 }

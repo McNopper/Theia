@@ -46,8 +46,8 @@ bool GiPass::initialize(const harmonia::DeviceContext& ctx,
     m_boundGradientVarianceView = VK_NULL_HANDLE;
     // VK14/nullDescriptor: bindings 15 (gradient/variance) and 18 (motion vectors) no
     // longer need 1×1 dummy images — VK_NULL_HANDLE is bound and the shader reads return
-    // zero (the push-constant flags hasGradientVariance=0 / restirHasMotion=0 already gate
-    // the read paths). The dummy images, their layout transitions, and their state tracking
+    // zero (hasGradientVariance=0 gates binding 15; binding 18 is unused by inline
+    // reprojection). The dummy images, their layout transitions, and their state tracking
     // are all deleted.
 
     // A4: ReSTIR DI reservoir ping-pong buffers. Sized to hold one Reservoir per pixel
@@ -671,7 +671,7 @@ void GiPass::record(VkCommandBuffer cmd, const FrameParams& params, bool skipPre
         // pass (on by default for PT).
         .restirDiEnabled = ((params.useRestirDi || params.useRestirPt) && m_reservoirBuf[0].isValid()) ? 1u : 0u,
         .restirDiSpatial = params.useRestirPt ? 1u : 0u,
-        .restirHasMotion = (params.motionVectorView != VK_NULL_HANDLE) ? 1u : 0u,
+        .restirDiTemporalEnabled = restirDiTemporalPushValue(params),
         .restirPtEnabled = params.useRestirPt ? 1u : 0u,
         // GI2 full PT: path reservoir for the indirect term. Independent of
         // useRestirPt at this level (the application gates it), but requires the

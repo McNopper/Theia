@@ -58,7 +58,7 @@ build/theia.exe --scene cornell_classic --output out.exr --offscreen-frames 256 
 - There is no `--offscreen` flag; `--output` starts a capture. Convergence quality is
   `--offscreen-frames`.
 - Flags specific to Theia: `--sms-mode`, `--no-restir-pt`, `--no-restir-pt-path`, `--no-restir-di`,
-  `--taa` / `--no-taa`, `--no-camera-jitter`. They, the shared flags Theia relies on and every
+  `--no-restir-di-temporal`, `--taa` / `--no-taa`, `--no-camera-jitter`. They, the shared flags Theia relies on and every
   `THEIA_*` debug variable are listed in [Running](README.md#running); the complete table of
   shared flags is in Harmonia's README.
 - A capture (`--output`) is the raw estimator result: denoiser, TAA, firefly clamps, the

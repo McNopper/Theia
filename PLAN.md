@@ -105,10 +105,7 @@ Decided and closed:
 4. Manifold-sampling reuse (`--sms-mode reuse`) is experimental.
 5. `--indirect-ambient`, `--deterministic-replay` and `--rng-debug` are accepted by the shared
    argument parser but no Theia shader reads them.
-6. `--no-restir-di` together with `--no-restir-pt` leaves a scene that is lit only by the
-   environment map without its direct light: in such a scene the environment's direct light is
-   sampled by the direct-light reservoir only. The combination is for debugging emissive scenes.
-7. A capture of the local stress-test scene (not part of the repository) does not repeat pixel
+6. A capture of the local stress-test scene (not part of the repository) does not repeat pixel
    for pixel. Measured on 2026-11-26 at 1280×720,
    frame 152, 128 accumulation frames, the same command run several times: 4,700 to 11,600 of
    921,600 pixels differ between two runs, by 0.018 at most (mean 2×10⁻⁷). With one accumulation
@@ -125,6 +122,14 @@ Decided and closed:
    and Hyperion repeats the scene exactly. Until the cause is found, a comparison must not
    take two Theia runs as equal: prove that a flag leaves the EXR alone within one run (PNG
    against EXR) or against Hyperion.
+7. `shaderball_transmission` remains the only failing manifest scene at unchanged limits:
+   mean 229.456, Rel-MSE 163.8499, SSIM 0.8242 and histogram correlation 0.9182.
+   Position-matched isolation and four independent 4096-sample `TransWeight_075` seeds show
+   extreme samples with both signs on both renderers, not a demonstrated signed heavy-tail
+   bias. Restoring primary environment NEE to the no-reservoir fallback does not make that
+   classic control pass. Do not tune materials, clamp radiance or loosen thresholds. Two
+   identical 256-frame default captures also differed in 1944 RGB components (maximum 75.29),
+   so this scene cannot provide bit-identity evidence at that budget.
 8. The external OpenPBR Shader Playground scene is not at parity. With the corrected shared
    transport and authored subdivision, default ReSTIR produces extreme MeetMAT fireflies;
    disabling ReSTIR greatly reduces mean/Rel-MSE but leaves SSIM below the declared limit.
