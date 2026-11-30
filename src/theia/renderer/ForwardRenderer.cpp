@@ -100,8 +100,7 @@ void ForwardRenderer::setTileBuffers(const harmonia::core::Buffer& tileLightCoun
     m_tilesY = tilesY;
 }
 
-void ForwardRenderer::setEnvironment(VkImageView rawEnvView, float envUnitNits,
-                                     sm::quaternion environmentRotation) {
+void ForwardRenderer::setEnvironment(VkImageView rawEnvView, float envUnitNits, sm::quaternion environmentRotation) {
     if (!m_ctx || !m_desc.ibl.layoutSize()) {
         return;
     }

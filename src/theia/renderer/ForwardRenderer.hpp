@@ -78,7 +78,8 @@ class ForwardRenderer {
     /// pass samples only the raw env for the sky background / transparent env path. When no
     /// env map is present pass VK_NULL_HANDLE — a 1×1 placeholder is bound so the descriptor
     /// stays valid (sky/GI gate reads on hasEnv).
-    void setEnvironment(VkImageView rawEnvView, float envUnitNits,
+    void setEnvironment(VkImageView rawEnvView,
+                        float envUnitNits,
                         sm::quaternion environmentRotation = {0.0F, 0.0F, 0.0F, 1.0F});
     /// Env sampler / placeholder view owned by the renderer, used to keep the env descriptor
     /// set valid when a scene has no environment map (sky/GI gate reads on hasEnv).
@@ -292,7 +293,7 @@ class ForwardRenderer {
     const harmonia::core::Buffer* m_envConditionalCdf = nullptr;
     std::uint32_t m_envImportanceWidth = 0;
     std::uint32_t m_envImportanceHeight = 0;
-    float m_envUnitNits = 1.0f; ///< env_unit_nits for the raw-env sky background
+    float m_envUnitNits = 1.0f;                                   ///< env_unit_nits for the raw-env sky background
     sm::quaternion m_environmentRotation{0.0F, 0.0F, 0.0F, 1.0F}; ///< map-local direction to world
 
     // VK14: no dummy env/tile resources — nullDescriptor handles absent bindings.
