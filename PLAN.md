@@ -122,15 +122,7 @@ Decided and closed:
    and Hyperion repeats the scene exactly. Until the cause is found, a comparison must not
    take two Theia runs as equal: prove that a flag leaves the EXR alone within one run (PNG
    against EXR) or against Hyperion.
-7. `shaderball_transmission` remains the only failing manifest scene at unchanged limits:
-   mean 229.456, Rel-MSE 163.8499, SSIM 0.8242 and histogram correlation 0.9182.
-   Position-matched isolation and four independent 4096-sample `TransWeight_075` seeds show
-   extreme samples with both signs on both renderers, not a demonstrated signed heavy-tail
-   bias. Restoring primary environment NEE to the no-reservoir fallback does not make that
-   classic control pass. Do not tune materials, clamp radiance or loosen thresholds. Two
-   identical 256-frame default captures also differed in 1944 RGB components (maximum 75.29),
-   so this scene cannot provide bit-identity evidence at that budget.
-8. The external OpenPBR Shader Playground scene is not at parity. With the corrected shared
+7. The external OpenPBR Shader Playground scene is not at parity. With the corrected shared
    transport and authored subdivision, default ReSTIR produces extreme MeetMAT fireflies;
    disabling ReSTIR greatly reduces mean/Rel-MSE but leaves SSIM below the declared limit.
    A capture therefore cannot be described as converged to Hyperion for this scene. Continue
@@ -185,6 +177,7 @@ A change must not regress these numbers.
 | GI pass time on `cornell_classic`, 64 frames | 1.51 ms at 320p, 31.1 ms at 1080p | `THEIA_PASS_TIMING=1`, after the replay stream compaction (before: 1.42 ms and 34.9 ms) |
 | Wavefront GI experiment | about 2× the cost of the single-kernel GI pass | 320p and 1080p |
 | Parity budget | 320×240, Hyperion 256 spp, Theia 256 frames; thresholds 120 / 250 / 0.6 / 0.8 | `Harmonia/tools/validation_manifest.toml` |
+| Current manifest result | 15/15 pass with unchanged limits; `shaderball_transmission` mean 67.030, Rel-MSE 193.5173, SSIM 0.8479, histogram 0.9109 | Final fractional smooth-TIR and tint-aware solid-exit candidate; budget acceptance, not a zero-variance claim |
 | Noise envelope on the hybrid fixtures | Hyperion against itself: mean difference 2342 at 256 spp and 1459 at 4096 spp, against a threshold of 120 | `tools/qualify_gap_c.py`, `tools/qualify_k4.py`, `tools/exercise_bias_mode.py`; these fixtures use the noise-envelope criterion |
 
 The qualification thresholds of `tools/qualify_sms.py` are: reference split-seed uncertainty at most
@@ -205,11 +198,15 @@ A release additionally requires:
 
 - `cmake --build build --target verify-full` (build, `ctest`, `format-check`, `clang-tidy`,
   `cppcheck`);
-- the parity comparison against Hyperion over the 14-scene manifest
+- the parity comparison against Hyperion over the 15-scene manifest
   (`Harmonia/tools/render_and_validate.py`);
 - the Vulkan validation check over the full 30-scene gallery
   (`Harmonia/tools/check_vulkan_validation.py`);
 - regenerated screenshots with `tools/generate_gallery.ps1`.
+
+Before a release push, reproduce the CI build and lint legs locally on Windows and Linux
+(WSL is the local Linux path); a Windows-only result does not prove the Linux CI leg. Fix any
+failure locally before pushing rather than using CI as the first build check.
 
 ### Working rules
 
