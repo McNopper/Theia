@@ -29,7 +29,7 @@ which metric catches which failure) belongs to Harmonia:
 
 - Current release: v1.0.0-pre-alpha (2026-11-28), with Aether and Harmonia pinned to
   v1.0.0-pre-alpha.
-- The consolidated OpenPBR checkpoint uses Harmonia `2c61f6fdab896bc776832990034a402d7e97b0f2`.
+- The consolidated OpenPBR checkpoint uses Harmonia `4be47c2d41889b79f57e289c09bc77f5f2117616`.
   The pre-glossy-base ordinary-PT parity passed 15/15 scenes with unchanged limits; it must be
   refreshed for the current correction. Official-image alignment and the documented coat-furnace
   and Adobe case-13 diagnostics remain open, so release is blocked. The next sampling-policy and
