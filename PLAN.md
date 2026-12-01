@@ -29,11 +29,10 @@ which metric catches which failure) belongs to Harmonia:
 
 - Current release: v1.0.0-pre-alpha (2026-11-28), with Aether and Harmonia pinned to
   v1.0.0-pre-alpha.
-- The consolidated OpenPBR checkpoint uses Harmonia `4be47c2d41889b79f57e289c09bc77f5f2117616`.
-  The pre-glossy-base ordinary-PT parity passed 15/15 scenes with unchanged limits; it must be
-  refreshed for the current correction. Official-image alignment and the documented coat-furnace
-  and Adobe case-13 diagnostics remain open, so release is blocked. The next sampling-policy and
-  variance work is listed below and in Harmonia's `PLAN.md`.
+- The consolidated OpenPBR checkpoint uses Harmonia `fc8af77161dfb1fe4b102c6b9f13bdeff5629c55`.
+  Fresh ordinary-PT parity passes 15/15 scenes with unchanged limits. Official-image alignment and
+  the documented coat-furnace and Adobe case-13 diagnostics remain open, so release is blocked.
+  The next sampling-policy and variance work is listed below and in Harmonia's `PLAN.md`.
 - The dense-scene animation-scaling investigation is open with Harmonia and Aether; the other
   remaining work is listed under [Roadmap](#roadmap) and [Known limitations](#known-limitations).
 - The interactive path tracer runs ReSTIR PT: one multi-bounce path reservoir for the indirect term,
@@ -179,7 +178,8 @@ A change must not regress these numbers.
 | GI pass time on `cornell_classic`, 64 frames | 1.51 ms at 320p, 31.1 ms at 1080p | `THEIA_PASS_TIMING=1`, after the replay stream compaction (before: 1.42 ms and 34.9 ms) |
 | Wavefront GI experiment | about 2× the cost of the single-kernel GI pass | 320p and 1080p |
 | Parity budget | 320×240, Hyperion 256 spp, Theia 256 frames; thresholds 120 / 250 / 0.6 / 0.8 | `Harmonia/tools/validation_manifest.toml` |
-| Current manifest result | 15/15 pass with unchanged limits; `shaderball_transmission` mean 67.030, Rel-MSE 193.5173, SSIM 0.8479, histogram 0.9109 | Final fractional smooth-TIR and tint-aware solid-exit candidate; budget acceptance, not a zero-variance claim |
+| Current manifest result | 15/15 pass with unchanged limits; `shaderball_transmission` mean 67.028, Rel-MSE 193.5173, SSIM 0.8479, histogram 0.9109 | Consolidated glossy-base candidate; budget acceptance, not a zero-variance claim |
+| Dielectrics convergence control | 256→1024 default mean 85.635→70.581, Rel-MSE 46.613→23.496, SSIM .8707→.9160; classic 1024 mean 73.174 / Rel-MSE 28.353; Hyperion 256-vs-1024 self-noise mean 69.806 | Heavy-tail/noise-dominated residual; default's central signed residual is near zero and classic is darker, so no ReSTIR change is justified |
 | Noise envelope on the hybrid fixtures | Hyperion against itself: mean difference 2342 at 256 spp and 1459 at 4096 spp, against a threshold of 120 | `tools/qualify_gap_c.py`, `tools/qualify_k4.py`, `tools/exercise_bias_mode.py`; these fixtures use the noise-envelope criterion |
 
 The qualification thresholds of `tools/qualify_sms.py` are: reference split-seed uncertainty at most
