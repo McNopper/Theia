@@ -532,7 +532,7 @@ void Scene::synthesizeEmissiveLights(const std::vector<harmonia::GpuMaterial>& g
     }
     for (std::size_t i = 0; i < m_instances.size(); ++i) {
         const harmonia::scene::InstanceRecord& inst = m_instances[i];
-        if (inst.materialIndex >= m_materials.size() || !m_materials[inst.materialIndex].emissiveAsLightSource())
+        if (inst.materialIndex >= m_materials.size() || !m_materials[inst.materialIndex].hasConstantRadiance())
             continue;
         const harmonia::GpuMaterial& gpuMat = gpuMaterials[inst.materialIndex];
         const float luminance = gpuMat.emissionColorLum.w;
@@ -720,7 +720,7 @@ void Scene::synthesizeEmissiveLights(const std::vector<harmonia::GpuMaterial>& g
 std::uint32_t Scene::instanceMask(std::size_t instanceIndex) const {
     const harmonia::scene::InstanceRecord& inst = m_instances[instanceIndex];
     const std::uint32_t matIdx = inst.materialIndex;
-    const bool isEmissive = matIdx < m_materials.size() && m_materials[matIdx].emissiveAsLightSource() &&
+    const bool isEmissive = matIdx < m_materials.size() && m_materials[matIdx].hasConstantRadiance() &&
                             m_materials[matIdx].gpu().emissionColorLum.w > 0.0F;
     bool isTransparent = false;
     if (!isEmissive && matIdx < m_materials.size()) {

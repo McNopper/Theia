@@ -160,7 +160,7 @@ float2 triangleUv(uint instIdx, uint tri, float2 bary) {
          + vertices[indices[base + 2u]].uv * b2;
 }
 
-/// OpenPBR presence weight α at a triangle hit (`geometry_opacity × map_opacity`).
+/// OpenPBR presence weight α at a triangle hit (`geometry_opacity × map_geometry_opacity`).
 /// The fragment stage has no shared-surface sampler struct, so the map is fetched
 /// at mip 0 exactly as `evalGeometryOpacity` does for the RT paths.
 float triangleOpacity(uint instIdx, uint tri, float2 bary) {
@@ -590,7 +590,13 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
     // re-orthogonalized against N. Fallback to a frame derived from N when the mesh
     // provides no tangent (e.g. OBJ without UV). This frame perturbs the normal only;
     // the frame of the anisotropy is built from the texture tangent further below.
-    float3 N = normalize(input.normal);
+    // OpenPBR's geometry_normal (world space) replaces the vertex normal when it is authored; the
+    // zero vector is the default. Like the shared surface module, it is turned to face the viewer.
+    const bool authoredNormal = dot(mat.geometryNormal.xyz, mat.geometryNormal.xyz) > 0.0;
+    float3 N = authoredNormal ? normalize(mat.geometryNormal.xyz) : normalize(input.normal);
+    if (authoredNormal && dot(N, -lensRay.direction) < 0.0) {
+        N = -N;
+    }
     float3 rawT = input.tangent - dot(input.tangent, N) * N;
     float3 T;
     if (dot(rawT, rawT) < 1e-8) {
@@ -624,6 +630,14 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
         float3 orm = t_bindless[NonUniformResourceIndex(ormTex)].SampleLevel(input.uv, 0.0).xyz;
         mat.specularRoughAnisoIor.x = saturate(orm.y);
         mat.baseMetalnessDiffRough.x = saturate(orm.z);
+    }
+    // A map of the input itself (map_specular_roughness, map_base_metalness) replaces that
+    // input's value after the ORM map, exactly as the shared surface module reads it.
+    if (mat.textureIndices5.x != kNoTexture) {
+        mat.specularRoughAnisoIor.x = saturate(t_bindless[NonUniformResourceIndex(mat.textureIndices5.x)].SampleLevel(input.uv, 0.0).r);
+    }
+    if (mat.textureIndices5.y != kNoTexture) {
+        mat.baseMetalnessDiffRough.x = saturate(t_bindless[NonUniformResourceIndex(mat.textureIndices5.y)].SampleLevel(input.uv, 0.0).r);
     }
     if (emissionTex != kNoTexture) {
         mat.emissionColorLum.xyz *= t_bindless[NonUniformResourceIndex(emissionTex)].SampleLevel(input.uv, 0.0).xyz;
@@ -682,9 +696,12 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
     // from the vertex tangent, which OBJ and box meshes do not carry, and then from the
     // normal alone: an anisotropic highlight of the analytic lights ignored the texture
     // coordinates and did not match the highlight the traced paths put on the surface.
-    buildAnisotropyFrame(N, textureTangent, T, B);
+    // An authored geometry_tangent (world space) is the start of the frame instead, as in the
+    // shared surface module.
+    const bool authoredTangent = dot(mat.geometryTangent.xyz, mat.geometryTangent.xyz) > 0.0;
+    buildAnisotropyFrame(N, authoredTangent ? mat.geometryTangent.xyz : textureTangent, T, B);
 
-    // OpenPBR opacity, textured (map_opacity, slot [7]). Fold it into the material's
+    // OpenPBR opacity, textured (map_geometry_opacity, slot [7]). Fold it into the material's
     // presence weight so the rest of this shader — and the mask test right below —
     // read one resolved α, exactly as the shared surface module does for the RT paths.
     const uint opacityTex = mat.textureIndices2.w;

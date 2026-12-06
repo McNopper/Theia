@@ -54,6 +54,7 @@ slang-math, Aether, Harmonia, Theia. Estimator work that touches both renderers 
 
 | Item | State | Notes |
 |------|-------|-------|
+| OpenPBR 1.1.2 units, keys and vector inputs in the shared material | Complete | The shared loader converts OpenPBR's lengths; the forward pass and the GI pass read the same 18 texture slots and an authored `geometry_normal` and `geometry_tangent`; `emission_as_light_source` is gone |
 | OpenPBR Shader Playground parity and sampling policy | In progress | The consolidated ordinary-PT manifest passes 15/15 with unchanged limits. The four clean native comparisons are Hyperion-versus-official evidence, not Theia-versus-official acceptance: Title SSIM/MAE 0.533562/22.713, MeetMAT 0.428180/23.733, top-down 0.500002/29.474 and scissors/mug 0.598235/24.562. Official-scene alignment and default sampling-policy convergence remain open; no Theia-only transparent-shadow bias is adopted |
 | Per-frame bounds for skinned and morphed meshes | Not started | Restores frustum and occlusion culling for deforming meshes (see the known limitations) |
 | Per-vertex deformation in the motion vectors | Not started | Removes TAA ghosting on fast deformation in the window |
@@ -62,7 +63,7 @@ slang-math, Aether, Harmonia, Theia. Estimator work that touches both renderers 
 | Dual motion vectors | Recorded idea, not specified | A second set of motion vectors for the reprojection of the denoiser and TAA (ReSTIR PT Enhanced, section 6.4). A presentation-stage idea with no design yet |
 | Dense-scene animation scaling | In progress | Aether reusable evaluation is committed; Theia and Hyperion now consume one scratch scene for camera and instances. Full renderer gates and GPU timing are pending. Previously measured on 109,694 draw instances: camera evaluation 72–98 ms, scene stamp 72–82 ms, transform sync plus TLAS interval 13–23 ms per instant; GI stays about 26 ms. The shared work and acceptance criteria are in `Harmonia/PLAN.md`, section 5.1 |
 | UV-tangent anisotropy in the raster direct-light path | Complete | Full gates, analytic-light parity and the final 60-image gallery pass |
-| Forward texture replacement and extra OpenPBR maps | Complete | All 16 slots are wired; full parity and the final gallery pass |
+| Forward texture replacement and extra OpenPBR maps | Complete | All 18 slots are wired (16 before v1.1.0; `map_specular_roughness` and `map_base_metalness` were added with the OpenPBR unit and key conformance); full parity and the final gallery pass |
 | Automated haze regression coverage | Complete | CPU-double integral oracle, loader tests and every GI composite family pass; full suite 94/94 |
 | Texture and scene scalability | In progress | `kMaxBindlessTextures = 256` and about 1.1 GB of uncompressed textures at mip 0 limit dense scenes; the official OpenPBR scene has 3.156 billion source pixels. DDS/BC7 direct upload is being implemented in Harmonia. Add scalable descriptor handling and a scene-cost log with load time, triangles, instances and memory by buffer; test beyond 256 textures |
 | Thin-lens depth of field | Complete | Dedicated 256-sample DOF comparison: SSIM 0.827895, Rel-MSE 0.005727, histogram correlation 0.999931 |
@@ -130,6 +131,10 @@ Decided and closed:
    A capture therefore cannot be described as converged to Hyperion for this scene. Continue
    with same-estimator convergence, then isolate reuse-policy error and any persistent primary
    visibility/camera difference. No threshold change or hidden denoiser is an acceptable fix.
+8. The forward raster shading applies fewer maps than the GI pass. It reads the base colour, normal,
+   ORM, opacity, weight, colour and emission maps and the two per-input maps, and honours an authored
+   `geometry_normal` and `geometry_tangent`. The coat normal, tangent and coat tangent maps and the authored
+   coat vectors are applied by the GI pass and by Hyperion only; no scene in the repositories authors them.
 
 ### ReSTIR-PT refinements
 
