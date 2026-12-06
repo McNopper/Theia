@@ -1,3 +1,30 @@
+# Theia v1.1.0-pre-alpha (2026-12-06) — prerelease
+
+Consumes **Harmonia v1.1.0-pre-alpha + Aether v1.1.0-pre-alpha**: OpenPBR Surface 1.1.2 in name,
+type, default and unit, converted when the scene is loaded. It is a prerelease: the Shader
+Playground alignment is not complete.
+
+## Changes
+
+- The forward raster shading reads the same 18 texture maps as the GI pass, including the two maps
+  of `specular_roughness` and `base_metalness` themselves, and takes an authored `geometry_normal`
+  and `geometry_tangent`. The coat maps remain applied by the GI pass only (`PLAN.md`, known
+  limitations).
+- Every emitter is a light source: an emitter that was visible only is sampled like any other.
+- The README gallery is regenerated, and it gains the four Shader Playground views and the two Bistro scenes (exterior and wine cellar).
+
+## Verification
+
+- Test suites: 110 of 110 pass.
+- Parity with Hyperion over the manifest: 14 of 15 pass; `shaderball_transmission` fails Rel-MSE
+  with 286.19 against 250, the same value as before this release (known variance; the limit is not
+  changed).
+- On the Shader Playground meetMAT and scissors views at 1280×720, Theia reports its device-local memory
+  at 91 % of the budget before the capture (a notice, no validation message); both images are written.
+- Vulkan validation over the complete gallery: 60 of 60 runs without a message (with Hyperion).
+
+---
+
 # Theia v1.0.0-pre-alpha (2026-11-28) — prerelease
 
 Pre-alpha development snapshot and GitHub backup. Consumes Harmonia v1.0.0-pre-alpha and applies

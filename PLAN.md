@@ -240,6 +240,14 @@ are pushed together with the release commits.
 
 The release history, newest first.
 
+### v1.1.0-pre-alpha (2026-12-06)
+
+- Consumes Harmonia and Aether v1.1.0-pre-alpha. The forward shading reads the same 18 texture
+  maps as the GI pass and takes the authored base normal and tangent; every emitter is a light
+  source.
+- 110/110 tests. Parity with Hyperion 14/15 (`shaderball_transmission`: Rel-MSE 286.19 against
+  250, known variance, limit unchanged). Validation gate 60/60.
+
 ### v1.0.0-pre-alpha (2026-11-28)
 
 - Pre-alpha development snapshot and GitHub backup; consumes the shared Harmonia medium-exit
