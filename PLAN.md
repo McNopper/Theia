@@ -135,6 +135,18 @@ Decided and closed:
    ORM, opacity, weight, colour and emission maps and the two per-input maps, and honours an authored
    `geometry_normal` and `geometry_tangent`. The coat normal, tangent and coat tangent maps and the authored
    coat vectors are applied by the GI pass and by Hyperion only; no scene in the repositories authors them.
+9. Continuous integration cannot build the GI kernel. The `main` entry of `gi.comp.slang` needs 431 s and
+   23.8 GiB to compile with the SDK's Slang (measured on the reference machine, SDK 1.4.363.1); a GitHub runner
+   has 16 GB, so the windows and ubuntu jobs of the build workflow stop with `error[E99998]` (run 47701951403).
+   At the last green state (2026-11-30) the same compile took 98 s and 8.1 GiB. The estimator commits of
+   2026-12-04 raised it to 184 s and 16.9 GiB; the walk-exit commits of 2026-12-06 doubled it again:
+   `shadeBulkSssExit` calls the shared `integrateSurface` from inside the medium walk, a nested instantiation
+   of the generic estimator: Slang inlines the generic estimator at each call site, and one copy costs
+   about 200 s and 8 GiB. The other entries are small (`replayMain` 35 s and 4.9 GiB, `combineMain` 1 s).
+   The local build on 32 GiB and the suite pass. One copy is not enough either: before the walk-exit
+   commits the compile already needed 17.2 GiB. Next action: a compile-cost work item on this kernel -
+   the exit vertex through the loop's own call site (which changes the loop's bookkeeping and needs a
+   parity run) and the cost of one copy - then re-measure against these numbers.
 
 ### ReSTIR-PT refinements
 
