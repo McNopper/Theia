@@ -191,7 +191,21 @@ class GiPass {
     /// @param skipPreBarriers When true the caller has already issued the layout
     ///        transitions (e.g. via queue-family acquire barriers on an async compute
     ///        command buffer). The dispatch still runs; only the pre-barriers are skipped.
-    void record(VkCommandBuffer cmd, const FrameParams& params, bool skipPreBarriers = false);
+    enum class RecordStage : std::uint8_t { Emit, Replay, Combine };
+    /// Optional diagnostic observer. isolateAfter may submit and wait for the
+    /// completed stage, then return a freshly begun command buffer on the same
+    /// queue. No observer means the original single-command-buffer recording.
+    class RecordObserver {
+      public:
+        virtual ~RecordObserver() = default;
+        virtual void begin(VkCommandBuffer cmd, RecordStage stage) noexcept = 0;
+        [[nodiscard]] virtual std::expected<VkCommandBuffer, VkResult> isolateAfter(VkCommandBuffer cmd,
+                                                                                    RecordStage stage) noexcept = 0;
+    };
+    void record(VkCommandBuffer cmd,
+                const FrameParams& params,
+                bool skipPreBarriers = false,
+                RecordObserver* observer = nullptr);
 
     [[nodiscard]] bool isInitialized() const noexcept {
         return m_pipeline != VK_NULL_HANDLE && m_frameError == VK_SUCCESS;
@@ -207,6 +221,7 @@ class GiPass {
 
   private:
     friend struct GiPassRestirDiTemporalTestPeer;
+    friend struct GiPassStorageTestPeer;
 
     [[nodiscard]] static std::uint32_t restirDiTemporalPushValue(const FrameParams& params) noexcept {
         return params.useRestirDiTemporal ? 1u : 0u;
@@ -320,18 +335,17 @@ class GiPass {
     /// shader never reads it.
 
     // A4: ReSTIR DI reservoir ping-pong buffers (binding 16 = current write, 17 = prev
-    // read) and a 1×1 zero motion-vector placeholder (binding 18). The reservoir stride
-    // is allocated generously (kReservoirStride) so it covers whichever std430-ish struct
-    // layout Slang picks — the CPU never indexes the contents.
-    static constexpr VkDeviceSize kReservoirStride = 64; ///< >= Slang Reservoir stride (float3 may be 16-aligned)
+    // read) and a 1×1 zero motion-vector placeholder (binding 18). Field reordering in
+    // gi_reservoir.slang preserves every 32-bit field and reflects a 48-byte stride.
+    static constexpr VkDeviceSize kReservoirStride = 48;
     harmonia::core::Buffer m_reservoirBuf[2]{};
     std::uint32_t m_reservoirPingPong = 0; ///< index of the buffer written THIS frame
     bool m_reservoirsCleared = false;      ///< one-time zero-fill of both reservoir buffers
     /// GI2 full PT: path reservoir ping-pong buffers (bindings 20 = cur, 21 = prev).
-    /// 384 B covers the Slang PathReservoir (40 B core + the GI-ENH (a) reconnection record:
-    /// ~288 B with Slang's 16-byte float3 alignment — the CPU never indexes the contents, so
-    /// generous over-allocation is the policy; too small = out-of-bounds struct reads).
-    static constexpr VkDeviceSize kPathReservoirStride = 512; // GI-ENH k≥3: ReconnectionCapture grew ~64B
+    /// Current Slang reflection: 48 B PathReservoir prefix + 368 B ReconnectionCapture
+    /// = 416 B (16 B aligned). Keep this in sync with gi.comp.slang; a smaller allocation
+    /// would make structured-buffer access out of bounds.
+    static constexpr VkDeviceSize kPathReservoirStride = 416;
     harmonia::core::Buffer m_pathReservoirBuf[2]{};
     std::uint32_t m_pathReservoirPingPong = 0;
     bool m_pathReservoirsCleared = false;

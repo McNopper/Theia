@@ -474,11 +474,11 @@ float3 shadeHitRadianceWithWo(RayHitData hit, float3 wo, float shadowBias) {
 
     float3 directLo = 0.0.xxx;
     // A4: when ReSTIR DI (bit 1 of giEnabled) owns emissive-triangle direct lighting in the
-    // GI compute pass, skip the forward pass's emissive-derived rect/area lights here to
-    // avoid double-counting. Punctual lights (point/spot/directional) stay analytic.
-    const bool skipRectLights = (giEnabled & 2u) != 0u;
+    // GI compute pass, skip every forward light synthesized from those emissive meshes.
+    // Authored analytic lights, including authored point lights, stay analytic.
+    const bool skipSynthesizedEmissiveLights = (giEnabled & 2u) != 0u;
     for (uint i = 0; i < lightCount; ++i) {
-        if (skipRectLights && i >= lensParams.analyticLightCount && asuint(lights[i].typeF) == kLightRect) {
+        if (skipSynthesizedEmissiveLights && i >= lensParams.analyticLightCount) {
             continue;
         }
         directLo += shadeOneLight(lights[i], mat, hit.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !hit.frontFace);
@@ -754,8 +754,8 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
         // Tile-based direct lighting (Forward+).
         // When tilesX == 0 (fallback), evaluate all lights directly.
         static const uint kMaxLightsPerTile = 128;
-        // A4: skip emissive-derived rect lights when ReSTIR DI owns emissive direct (bit 1).
-        const bool skipRectLightsT = (giEnabled & 2u) != 0u;
+        // A4: skip emissive-derived lights when ReSTIR DI owns emissive direct (bit 1).
+        const bool skipSynthesizedEmissiveLights = (giEnabled & 2u) != 0u;
         if (tilesX > 0 && tilesY > 0) {
             const uint tileX = uint(input.pos.x) / 16u;
             const uint tileY = uint(input.pos.y) / 16u;
@@ -765,13 +765,13 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
             for (uint j = 0; j < tileCount; ++j) {
                 const uint i = tileLightIndices[tileId * kMaxLightsPerTile + j];
                 if (i >= lightCount) continue;
-                if (skipRectLightsT && i >= lensParams.analyticLightCount && asuint(lights[i].typeF) == kLightRect) continue;
+                if (skipSynthesizedEmissiveLights && i >= lensParams.analyticLightCount) continue;
                 directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace);
             }
         } else {
             // Fallback: evaluate all lights (used when light culler hasn't run).
             for (uint i = 0; i < lightCount; ++i) {
-                if (skipRectLightsT && i >= lensParams.analyticLightCount && asuint(lights[i].typeF) == kLightRect) continue;
+                if (skipSynthesizedEmissiveLights && i >= lensParams.analyticLightCount) continue;
                 directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace);
             }
         }

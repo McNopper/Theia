@@ -88,24 +88,9 @@ cbuffer GiPC {
 // 2020). One reservoir per pixel holds the single light sample surviving weighted
 // reservoir sampling (WRS) over this frame's initial candidates + reused history.
 //
-// GPU layout note (the "40-byte pitfall"): the float3 members may be 16-byte
-// aligned by the Slang structured-buffer layout, so the true stride is up to 64
-// bytes. The C++ side allocates a generous per-element stride (see GiPass) that
-// covers whichever layout Slang picks; the CPU never indexes the contents, so
-// only the shader's own read/write consistency and a large-enough allocation
-// matter.
-struct Reservoir {
-    uint   lightIdx;       // emissive-triangle index; 0xFFFFFFFF = empty, 0xFFFFFFFE = env (GI2.6)
-    float3 samplePoint;    // world-space point on the chosen light
-    float3 sampleNormal;   // light surface normal at samplePoint
-    float  W;              // unbiased contribution weight = w_sum / (M * p_hat(y))
-    float  w_sum;          // running sum of resampling weights
-    uint   M;              // number of candidates this reservoir has seen
-    uint   candidateHash;  // GI2.5: hash of the initial candidate (duplication map)
-};
-
-static const uint kReservoirEmpty = 0xFFFFFFFFu;
-static const uint kReservoirEnv   = 0xFFFFFFFEu;  // GI2.6: env-NEE sample sentinel
+// GPU layout: gi_reservoir.slang orders the exact same fields into 48 bytes.
+// The C++ allocation uses the reflected stride; no field is narrowed or removed.
+#include "gi_reservoir.slang"
 
 // GI2.5: Candidate hash for the duplication map. Two reservoirs that sampled the
 // same point on the same light produce the same hash — detected during spatial
@@ -544,6 +529,21 @@ GiHit traceClosestHit(float3 origin, float3 dir, float maxDist, float tMin) {
     // Cut-out geometry is non-opaque, so its hits arrive as candidates. Commit them
     // all: for camera/indirect rays the OpenPBR opacity mix is resolved by the shared
     // estimator's stochastic pass-through gate at the surface, exactly as it is for
+    // opaque geometry. (An opacity micromap still culls provably-transparent
+    // microtriangles before they ever become candidates — the same answer, less work.)
+    while (q.Proceed()) {
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            q.CommitNonOpaqueTriangleHit();
+        }
+    }
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        return hit;
+    }
+
+    return reconstructGiHitFromQuery(q.CommittedTriangleBarycentrics(), q.CommittedRayT(),
+                                     q.CommittedInstanceID(), q.CommittedPrimitiveIndex());
+}
+
 /// Bulk-subsurface walk exit (Cycles subsurface_scatter -> subsurface_shader_data_setup).
 /// OpenPBR defines the subsurface slab as a dielectric interface over a volume and leaves the
 /// medium transport to the implementation; the reference renderer uses the BSSRDF
@@ -613,21 +613,6 @@ void shadeBulkSssExit<T : ITracer>(inout PathState state, inout float3 origin, i
     dir    = state.nextDirection;
 }
 
-    // opaque geometry. (An opacity micromap still culls provably-transparent
-    // microtriangles before they ever become candidates — the same answer, less work.)
-    while (q.Proceed()) {
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            q.CommitNonOpaqueTriangleHit();
-        }
-    }
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
-        return hit;
-    }
-
-    return reconstructGiHitFromQuery(q.CommittedTriangleBarycentrics(), q.CommittedRayT(),
-                                     q.CommittedInstanceID(), q.CommittedPrimitiveIndex());
-}
-
 /// G9/G10: run the volumetric random walk inside the compute GI loop. All walk math
 /// (free-flight, scatter, boundary transmittance, Fresnel exit/TIR) lives in Harmonia's shared
 /// `medium_walk` module — identical 1:1 with Hyperion's raygen/miss/closesthit, so it can never
@@ -662,10 +647,6 @@ void runMediumWalk<T : ITracer>(inout PathState state, inout float3 origin, inou
             continue;
         }
 
-        if (bulkSssExit) {
-            shadeBulkSssExit(state, origin, dir, h, tracer, analyticLightCount);
-            return;
-        }
         // Boundary crossing at h.dist: transmittance, then the exit. A bulk-subsurface walk
         // ends here at its exterior contact as a white-diffuse vertex (shadeBulkSssExit) and
         // reflects at an interior cavity wall (mediumAtExterior); a transmission-volume walk
@@ -681,6 +662,10 @@ void runMediumWalk<T : ITracer>(inout PathState state, inout float3 origin, inou
                                        outOrigin, outDir);
         }
         smsAdvancePathMediumBoundary(smsPath,exited,uint2(h.instanceIndex,h.materialIdx),pureAbsorption,dir,h.geoNormal);
+        if (bulkSssExit) {
+            shadeBulkSssExit(state, origin, dir, h, tracer, analyticLightCount);
+            return;
+        }
         dir = outDir;
         origin = outOrigin;
         if (exited) {
@@ -1407,7 +1392,6 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
     bool recHarvested = false;
     float3 recRadianceAfterXk = 0.0.xxx;
 
-    state.mediumBulkSss = false;
     PathState state;
     state.radiance = 0.0.xxx;
     state.throughput = 1.0.xxx;
@@ -1423,6 +1407,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
     state.mediumAlbedo = 0.0.xxx;
     state.mediumG = 0.0;
     state.mediumEta = 1.0;
+    state.mediumBulkSss = false;
     state.captureRe = captureRe ? 1u : 0u;
     state.reCaptured = 0u;
     state.surfaceCount = 0u;
@@ -1518,7 +1503,6 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
         // shadowing that attenuates NEE, keeping the MIS integrand identical across
         // techniques (mirrors the shared integrateSurface, which covers bounce 1+).
         float gPrim;
-        state.mediumBulkSss = bs.mediumBulkSss;
         float fPrim = shadowTerminatorFactor(primary.normal, primary.geoNormal,
                                              normalize(bs.direction), gPrim);
         if (fPrim <= 0.0) {
@@ -1534,6 +1518,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
         state.mediumAlbedo = bs.mediumAlbedo;
         state.mediumG      = bs.mediumG;
         state.mediumEta    = bs.mediumEta;
+        state.mediumBulkSss = bs.mediumBulkSss;
         origin = surfaceContinuationOrigin(primary.position, primary.geoNormal, bs.direction, bs.entersMedium);
         dir = normalize(bs.direction);
     } else {

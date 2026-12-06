@@ -910,7 +910,18 @@ void ForwardRenderer::updateSceneDescriptors(VkCommandBuffer /*cmd*/) {
 
     if (m_scene != m_desc.texturesBoundFor) {
         const auto& sceneTextures = m_scene->textures();
-        const std::uint32_t texCount = std::min(static_cast<std::uint32_t>(sceneTextures.size()), kMaxBindlessTextures);
+        const std::uint32_t totalTextures = static_cast<std::uint32_t>(sceneTextures.size());
+        // A material texture-index >= kMaxBindlessTextures reads a wild bindless device address and
+        // faults the GPU. Surface the capacity as a hard error instead of the old silent clamp
+        // (which let the overflow through to a device fault). fitsBindlessTextureCapacity is unit-tested.
+        if (!fitsBindlessTextureCapacity(totalTextures)) {
+            harmonia::core::Logger::error(
+                "Scene has {} bindless textures but kMaxBindlessTextures is {}; raise the capacity "
+                "(a material texture index out of bounds faults the GPU)",
+                totalTextures,
+                kMaxBindlessTextures);
+        }
+        const std::uint32_t texCount = std::min(totalTextures, kMaxBindlessTextures);
         for (std::uint32_t i = 0; i < texCount; ++i) {
             // MOD1: write bindless combined image samplers into the descriptor buffer.
             m_desc.texture.writeCombinedImageSampler(*m_ctx,

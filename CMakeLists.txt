@@ -316,8 +316,11 @@ set(THEIA_DEMO_SOURCES
     src/demo/Application.cpp
     src/demo/Application.hpp
     src/demo/ApplicationCompute.cpp
+    src/demo/ApplicationDiagnostics.cpp
     src/demo/ApplicationInput.cpp
     src/demo/EnvImportanceResources.hpp
+    src/demo/FaultDiagnostics.cpp
+    src/demo/FaultDiagnostics.hpp
     src/demo/RestirDiCli.hpp
     src/demo/ViewAccumulation.hpp
 )
@@ -399,6 +402,7 @@ find_package(meshoptimizer CONFIG REQUIRED)
 # of truth; add their directory so slangc resolves imports from there.
 set(COMPILE_SLANG_EXTRA_INCLUDE_DIRS "${HARMONIA_SHADER_SOURCE_DIR}")
 set(COMPILE_SLANG_EXTRA_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gi_sms.slang"
+    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gi_reservoir.slang"
     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sms_context.slang"
     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sms_shift.slang"
     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sms_reuse.slang"

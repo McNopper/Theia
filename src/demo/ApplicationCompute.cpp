@@ -21,6 +21,29 @@
 
 namespace theia {
 
+class Application::GiRecordObserver final : public GiPass::RecordObserver {
+  public:
+    explicit GiRecordObserver(Application& app) noexcept : m_app(app) {}
+
+    void begin(VkCommandBuffer cmd, GiPass::RecordStage stage) noexcept override {
+        FaultStage mapped = FaultStage::GiEmit;
+        if (stage == GiPass::RecordStage::Replay) {
+            mapped = FaultStage::GiReplay;
+        } else if (stage == GiPass::RecordStage::Combine) {
+            mapped = FaultStage::GiCombine;
+        }
+        m_app.m_faultDiagnostics.beginStage(mapped, cmd, "async");
+    }
+
+    std::expected<VkCommandBuffer, VkResult> isolateAfter(VkCommandBuffer cmd,
+                                                          GiPass::RecordStage stage) noexcept override {
+        return m_app.isolateGiStage(cmd, stage);
+    }
+
+  private:
+    Application& m_app;
+};
+
 // GI-ENH bias correction (THEIA_BIAS_CORRECTION): RTXDI's three-level
 // biasCorrectionMode, corrected against the reference source
 // (DIResamplingFunctions.hlsli, commit 0cfd439 - Theia/PLAN "LEVEL-2 EXERCISED"):
@@ -143,9 +166,27 @@ void Application::submitAsyncCompute(VkCommandBuffer cmd,
     };
     harmonia::core::pipelineBarrier(cmd, gfxRelease);
 
+    if (m_faultDiagnostics.enabled()) {
+        const VkSemaphoreSubmitInfo gfxSignal{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .pNext = nullptr,
+            .semaphore = m_gfxDoneSemaphores[slot],
+            .value = 0,
+            .stageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+            .deviceIndex = 0,
+        };
+        if (const VkResult result = m_faultDiagnostics.submitStage(
+                deviceContext().graphicsQueue, cmd, {}, std::span<const VkSemaphoreSubmitInfo>{&gfxSignal, 1});
+            result != VK_SUCCESS) {
+            return;
+        }
+    }
+
     // MOD2: wait for the same slot's PREVIOUS async-compute completion (2 frames ago)
     // via the timeline semaphore. Signal value is monotonic — no reset needed.
-    if (m_asyncSignalValue >= 2) { // the first two frames have nothing to wait for
+    // In isolated mode the previous frame's final FrameSync observation already
+    // proves its async completion. Avoid a redundant infinite host wait there.
+    if (m_asyncSignalValue >= 2 && !m_faultDiagnostics.enabled()) {
         const std::uint64_t waitValue = m_asyncSignalValue - 2;
         const VkSemaphoreWaitInfo waitInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
@@ -155,19 +196,28 @@ void Application::submitAsyncCompute(VkCommandBuffer cmd,
             .pSemaphores = &m_asyncTimelineSemaphore,
             .pValues = &waitValue,
         };
-        if (const VkResult r = vkWaitSemaphores(deviceContext().device, &waitInfo, UINT64_MAX); r != VK_SUCCESS)
+        if (const VkResult r = vkWaitSemaphores(deviceContext().device, &waitInfo, UINT64_MAX); r != VK_SUCCESS) {
             harmonia::core::Logger::error("async compute timeline wait failed: {}", static_cast<std::int32_t>(r));
+            static_cast<void>(m_faultDiagnostics.fail("async_slot_reuse_wait", r));
+            return;
+        }
     }
-    if (const VkResult r = vkResetCommandBuffer(m_asyncCmdBufs[slot], 0); r != VK_SUCCESS)
+    if (const VkResult r = vkResetCommandBuffer(m_asyncCmdBufs[slot], 0); r != VK_SUCCESS) {
         harmonia::core::Logger::error("async compute reset command buffer failed: {}", static_cast<std::int32_t>(r));
+        static_cast<void>(m_faultDiagnostics.fail("async_reset_command_buffer", r));
+        return;
+    }
     constexpr VkCommandBufferBeginInfo asyncBegin{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .pNext = nullptr,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         .pInheritanceInfo = nullptr,
     };
-    if (const VkResult r = vkBeginCommandBuffer(m_asyncCmdBufs[slot], &asyncBegin); r != VK_SUCCESS)
+    if (const VkResult r = vkBeginCommandBuffer(m_asyncCmdBufs[slot], &asyncBegin); r != VK_SUCCESS) {
         harmonia::core::Logger::error("async compute begin command buffer failed: {}", static_cast<std::int32_t>(r));
+        static_cast<void>(m_faultDiagnostics.fail("async_begin_command_buffer", r));
+        return;
+    }
     const VkCommandBuffer asyncCmd = m_asyncCmdBufs[slot];
 
     const std::array asyncAcquire{
@@ -205,7 +255,14 @@ void Application::submitAsyncCompute(VkCommandBuffer cmd,
     harmonia::core::pipelineBarrier(asyncCmd, asyncAcquire);
 
     m_passTimer.giBegin(asyncCmd);
-    m_giPass.record(asyncCmd, gp, /*skipPreBarriers=*/true);
+    GiRecordObserver observer(*this);
+    m_giPass.record(asyncCmd,
+                    gp,
+                    /*skipPreBarriers=*/true,
+                    m_faultDiagnostics.enabled() ? static_cast<GiPass::RecordObserver*>(&observer) : nullptr);
+    if (m_faultDiagnostics.firstError() != VK_SUCCESS) {
+        return;
+    }
     m_passTimer.giEnd(asyncCmd);
 
     const std::array asyncRelease{
@@ -241,8 +298,37 @@ void Application::submitAsyncCompute(VkCommandBuffer cmd,
                                      gfxFamily),
     };
     harmonia::core::pipelineBarrier(asyncCmd, asyncRelease);
-    if (const VkResult r = vkEndCommandBuffer(asyncCmd); r != VK_SUCCESS)
+
+    if (m_faultDiagnostics.enabled()) {
+        const VkSemaphoreSubmitInfo asyncSignal{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .pNext = nullptr,
+            .semaphore = m_asyncSemaphores[slot],
+            .value = 0,
+            .stageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .deviceIndex = 0,
+        };
+        ++m_asyncSignalValue; // one original async completion value per logical frame
+        const VkSemaphoreSubmitInfo timelineSignal{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .pNext = nullptr,
+            .semaphore = m_asyncTimelineSemaphore,
+            .value = m_asyncSignalValue,
+            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            .deviceIndex = 0,
+        };
+        const std::array signals{asyncSignal, timelineSignal};
+        static_cast<void>(m_faultDiagnostics.submitStage(deviceContext().asyncComputeQueue, asyncCmd, {}, signals));
+        m_prevViewProj = curViewProj;
+        m_prevViewProjValid = true;
+        return;
+    }
+
+    if (const VkResult r = vkEndCommandBuffer(asyncCmd); r != VK_SUCCESS) {
         harmonia::core::Logger::error("async compute end command buffer failed: {}", static_cast<std::int32_t>(r));
+        static_cast<void>(m_faultDiagnostics.fail("async_end_command_buffer", r));
+        return;
+    }
 
     m_prevViewProj = curViewProj;
     m_prevViewProjValid = true;

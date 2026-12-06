@@ -50,8 +50,8 @@ bool GiPass::initialize(const harmonia::DeviceContext& ctx,
     // reprojection). The dummy images, their layout transitions, and their state tracking
     // are all deleted.
 
-    // A4: ReSTIR DI reservoir ping-pong buffers. Sized to hold one Reservoir per pixel
-    // at a generous stride (kReservoirStride) covering the Slang struct layout.
+    // A4: ReSTIR DI reservoir ping-pong buffers. One exactly reflected 48-byte
+    // Reservoir per pixel; the field reorder does not change any stored bits.
     const VkDeviceSize reservoirBytes =
         static_cast<VkDeviceSize>(cfg.width) * static_cast<VkDeviceSize>(cfg.height) * kReservoirStride;
     if (reservoirBytes > 0) {
@@ -411,8 +411,16 @@ void GiPass::updateDescriptors(const FrameParams& params) {
         // Bindless textures (binding 13) - write when scene changes.
         if (texturesDirty) {
             const auto& sceneTextures = scene->textures();
-            const std::uint32_t texCount =
-                std::min(static_cast<std::uint32_t>(sceneTextures.size()), kMaxBindlessTextures);
+            const std::uint32_t totalTextures = static_cast<std::uint32_t>(sceneTextures.size());
+            // Same guard as ForwardRendererPipelines: a material texture-index >= kMaxBindlessTextures
+            // faults the GPU. Surface it; do not silently clamp the overflow.
+            if (!fitsBindlessTextureCapacity(totalTextures)) {
+                harmonia::core::Logger::error(
+                    "GI: scene has {} bindless textures but kMaxBindlessTextures is {}; raise the capacity",
+                    totalTextures,
+                    kMaxBindlessTextures);
+            }
+            const std::uint32_t texCount = std::min(totalTextures, kMaxBindlessTextures);
             for (std::uint32_t i = 0; i < texCount; ++i) {
                 w.writeCombinedImageSampler(*m_ctx,
                                             13,
@@ -468,7 +476,7 @@ bool GiPass::descriptorsDirty(const FrameParams& params) const {
            m_boundGradientVarianceView != params.gradientVarianceView;
 }
 
-void GiPass::record(VkCommandBuffer cmd, const FrameParams& params, bool skipPreBarriers) {
+void GiPass::record(VkCommandBuffer cmd, const FrameParams& params, bool skipPreBarriers, RecordObserver* observer) {
     if (m_frameError != VK_SUCCESS)
         return;
     m_frameRecorded = m_smsFrameActive = false;
@@ -491,6 +499,10 @@ void GiPass::record(VkCommandBuffer cmd, const FrameParams& params, bool skipPre
         m_boundEnvMarginalCdf = params.envMarginalCdf;
         m_boundEnvConditionalCdf = params.envConditionalCdf;
         m_boundGradientVarianceView = params.gradientVarianceView;
+    }
+
+    if (observer != nullptr) {
+        observer->begin(cmd, RecordStage::Emit);
     }
 
     // A4: one-time zero-fill of both reservoir buffers so uninitialized entries read as
@@ -723,6 +735,19 @@ void GiPass::record(VkCommandBuffer cmd, const FrameParams& params, bool skipPre
     vkCmdDispatch(cmd, gx, gy, 1);
 
     if (replayCompaction) {
+        if (observer != nullptr) {
+            const auto next = observer->isolateAfter(cmd, RecordStage::Emit);
+            if (!next) {
+                m_frameError = next.error();
+                return;
+            }
+            cmd = *next;
+            // Descriptor offsets, push constants and pipeline bind state are
+            // command-buffer-local; restore the shared state after isolation.
+            m_descWriters[m_activeSlot].bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout);
+            vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+            observer->begin(cmd, RecordStage::Replay);
+        }
         // GI-ENH §6.2.2: emit → uniform replay → combine. The emit kernel's
         // replay jobs (atomically compacted stream) and per-pixel emit params
         // must be visible to the replay pass; the count words double as the
@@ -762,6 +787,17 @@ void GiPass::record(VkCommandBuffer cmd, const FrameParams& params, bool skipPre
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_replayPipeline);
         vkCmdDispatchIndirect(cmd, m_replayCountBuf[rInst].handle(), 0);
+        if (observer != nullptr) {
+            const auto next = observer->isolateAfter(cmd, RecordStage::Replay);
+            if (!next) {
+                m_frameError = next.error();
+                return;
+            }
+            cmd = *next;
+            m_descWriters[m_activeSlot].bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout);
+            vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+            observer->begin(cmd, RecordStage::Combine);
+        }
 
         // Replay → combine: replay results + the emit stage's partial HDR
         // composite (combineMain reads and finishes the pixel's HDR write).

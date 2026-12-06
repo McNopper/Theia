@@ -211,7 +211,7 @@ void ForwardRenderer::recordFrame(VkCommandBuffer cmd) {
     }
     const sm::float4x4 view = sm::lookAt(m_camera.position, m_camera.target, m_camera.up);
     const sm::float4x4 viewProj = proj * view;
-    // exposure = 1 / (1.2 * 2^EV100) — matches Hyperion's PhysicalCamera calc
+    // exposure = 1 / 2^EV100 (Cycles film_exposure convention) — matches Hyperion's PhysicalCamera calc
     const float exposure = m_camera.physical.exposure();
     // NDC projection scales for the mesh-shader Hi-Z bounding-sphere footprint estimate.
     const float projScaleX = std::abs(proj[0][0]);

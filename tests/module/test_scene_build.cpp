@@ -10,6 +10,7 @@
 #include "fixtures/VulkanTestFixture.hpp"
 #include "harmonia/scene/Material.hpp"
 #include "harmonia/scene/ProceduralGeometry.hpp"
+#include "harmonia/scene_rt/TriangleMesh.hpp"
 #include "theia/scene/Scene.hpp"
 
 using theia::Scene;
@@ -43,6 +44,47 @@ TEST_F(RtFixture, Scene_BuildWithMeshAndSphere) {
     EXPECT_TRUE(scene.meshletBuffer().isValid());
     EXPECT_TRUE(scene.meshletVertexBuffer().isValid());
     EXPECT_TRUE(scene.meshletTriangleBuffer().isValid());
+}
+
+TEST_F(RtFixture, Scene_StaticBuildReleasesMeshLocalInputs) {
+    Scene scene;
+    const std::uint32_t material = scene.addMaterial(harmonia::scene::Material::diffuse(sm::float3(0.8F), 1.0F));
+    const std::uint32_t meshIndex = scene.addMesh(deviceCtx(),
+                                                  commandPool(),
+                                                  harmonia::scene::ProceduralGeometry::makeBox(sm::float3(1.0F)),
+                                                  harmonia::scene::MeshOpacity{},
+                                                  "test.static.release");
+    ASSERT_NE(meshIndex, std::numeric_limits<std::uint32_t>::max());
+    ASSERT_NE(scene.addInstance(meshIndex, harmonia::scene::Transform{}, material),
+              std::numeric_limits<std::uint32_t>::max());
+    ASSERT_EQ(scene.build(deviceCtx(), commandPool()), VK_SUCCESS);
+
+    const auto* mesh = dynamic_cast<const harmonia::scene_rt::TriangleMesh*>(scene.meshes()[meshIndex].get());
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_FALSE(mesh->vertexBuffer().isValid()) << "static BLAS input must be released after the scene build";
+    EXPECT_FALSE(mesh->indexBuffer().isValid()) << "static BLAS input must be released after the scene build";
+}
+
+TEST_F(RtFixture, Scene_DynamicBuildRetainsMeshLocalInputsForRefit) {
+    Scene scene;
+    const std::uint32_t material = scene.addMaterial(harmonia::scene::Material::diffuse(sm::float3(0.8F), 1.0F));
+    const std::uint32_t meshIndex = scene.addMesh(deviceCtx(),
+                                                  commandPool(),
+                                                  harmonia::scene::ProceduralGeometry::makeBox(sm::float3(1.0F)),
+                                                  harmonia::scene::MeshOpacity{},
+                                                  "test.dynamic.retain");
+    ASSERT_NE(meshIndex, std::numeric_limits<std::uint32_t>::max());
+    scene.meshes()[meshIndex]->setDynamic(true);
+    ASSERT_NE(scene.addInstance(meshIndex, harmonia::scene::Transform{}, material),
+              std::numeric_limits<std::uint32_t>::max());
+    ASSERT_EQ(scene.build(deviceCtx(), commandPool()), VK_SUCCESS);
+
+    auto* mesh = dynamic_cast<harmonia::scene_rt::TriangleMesh*>(scene.meshes()[meshIndex].get());
+    ASSERT_NE(mesh, nullptr);
+    ASSERT_TRUE(mesh->vertexBuffer().isValid());
+    ASSERT_TRUE(mesh->indexBuffer().isValid());
+    EXPECT_EQ(mesh->refitBlas(deviceCtx(), commandPool()), VK_SUCCESS)
+        << "dynamic mesh must retain valid BLAS update inputs";
 }
 
 TEST_F(RtFixture, Scene_SynthesizesLightFromEmissiveMesh) {

@@ -11,6 +11,7 @@
 #include "harmonia/core/Barrier.hpp"
 #include "harmonia/core/Env.hpp"
 #include "harmonia/core/Logger.hpp"
+#include "harmonia/core/OneShot.hpp"
 #include "harmonia/renderer/Camera.hpp"
 #include "harmonia/renderer/CameraAssembly.hpp"
 #include "theia/camera/CameraJitter.hpp"
@@ -28,8 +29,10 @@ Application::~Application() {
     if (dev == VK_NULL_HANDLE) {
         return;
     }
-    // Harmonia's ~App() calls vkDeviceWaitIdle; wait here so async resources are idle.
-    vkDeviceWaitIdle(dev);
+    // Harmonia's ~App() also quiesces; derived async/diagnostic resources must
+    // remain alive until every submitted stage has retired or the device is lost.
+    static_cast<void>(harmonia::core::waitDeviceQuiescent(dev));
+    m_faultDiagnostics.shutdown();
     m_passTimer.shutdown();
 
     if (m_stagesCmdBufs[0] != VK_NULL_HANDLE) {
@@ -170,6 +173,9 @@ bool Application::onInitialize() {
     // degrades to a no-op when the toggle is unset or the device has no
     // timestamp queries; never fails initialization.
     m_passTimer.initialize(deviceContext());
+    if (!m_faultDiagnostics.initialize(deviceContext())) {
+        return false;
+    }
 
     // LightCuller (Forward+ tile-based light culling)
     if (!m_lightCuller.initialize(deviceContext(), swapchain().extent().width, swapchain().extent().height)) {
@@ -431,6 +437,10 @@ bool Application::onSceneLoaded(const harmonia::scene::SceneLoader::SceneConfig&
 
 void Application::record(VkCommandBuffer cmd, const harmonia::app::RenderTarget& target) noexcept {
     m_asyncFrameActive = false;
+    if (m_faultDiagnostics.firstError() != VK_SUCCESS) {
+        return;
+    }
+    m_faultDiagnostics.beginFrame(frameIndex(), frameIndex() % 2U);
     // PERF5 10a: log the previous batch's per-pass GPU times for this slot, then
     // arm the slot this frame's timestamp hooks write into (PassTimer::beginFrame).
     m_passTimer.beginFrame(frameIndex() % 2U);
@@ -552,6 +562,7 @@ void Application::record(VkCommandBuffer cmd, const harmonia::app::RenderTarget&
         m_hiZPrevValid = true;
     }
 
+    m_faultDiagnostics.beginStage(FaultStage::InitialGraphics, cmd, "graphics");
     dispatchLightCull(cmd, proj, view);
 
     m_renderer->recordFrame(cmd);
@@ -562,6 +573,14 @@ void Application::record(VkCommandBuffer cmd, const harmonia::app::RenderTarget&
     if (m_asyncComputeEnabled && giEnabled && !smsFrame) {
         m_asyncFrameActive = true;
         submitAsyncCompute(cmd, target, view, curViewProj);
+        return;
+    }
+
+    // The discriminating experiment isolates the existing async producer path;
+    // silently changing to the single-queue fallback would change two variables.
+    if (m_faultDiagnostics.enabled()) {
+        static_cast<void>(
+            m_faultDiagnostics.fail("stage_isolation_requires_async_non_sms_frame", VK_ERROR_INITIALIZATION_FAILED));
         return;
     }
 
@@ -612,6 +631,7 @@ void Application::submitSingleQueueGI(VkCommandBuffer cmd,
 void Application::onSceneFrameReady(VkCommandBuffer cmd) noexcept {
     if (!giActive())
         return;
+    m_faultDiagnostics.beginStage(FaultStage::Motion, cmd, "graphics");
     // The host invokes this only after a resumable scene frame is complete.
     // Keep dependent presentation work out of both initial GI queue paths.
     if (m_motionVectorPass.isInitialized()) {
@@ -722,97 +742,114 @@ std::pair<VkCommandBuffer, VkSemaphore> Application::onBeforeSceneStages(VkComma
     const std::uint32_t gfxFamily = deviceContext().graphicsFamily;
     const std::uint32_t asyncFamily = deviceContext().asyncComputeQueueFamily;
 
-    // ── Submit 1: graphics (raster + release barriers) ──
-    vkEndCommandBuffer(renderCmd);
-    const VkCommandBufferSubmitInfo gfxCmdInfo{
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-        .pNext = nullptr,
-        .commandBuffer = renderCmd,
-        .deviceMask = 0,
-    };
-    const VkSemaphoreSubmitInfo gfxSignal{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-        .pNext = nullptr,
-        .semaphore = m_gfxDoneSemaphores[slot],
-        .value = 0,
-        .stageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-        .deviceIndex = 0,
-    };
-    const VkSubmitInfo2 gfxSubmit{
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-        .pNext = nullptr,
-        .flags = 0,
-        .waitSemaphoreInfoCount = 0,
-        .pWaitSemaphoreInfos = nullptr,
-        .commandBufferInfoCount = 1,
-        .pCommandBufferInfos = &gfxCmdInfo,
-        .signalSemaphoreInfoCount = 1,
-        .pSignalSemaphoreInfos = &gfxSignal,
-    };
-    if (const VkResult r = vkQueueSubmit2(deviceContext().graphicsQueue, 1, &gfxSubmit, VK_NULL_HANDLE);
-        r != VK_SUCCESS)
-        harmonia::core::Logger::error("async compute graphics submit failed: {}", static_cast<std::int32_t>(r));
+    if (!m_faultDiagnostics.enabled()) {
+        // ── Submit 1: graphics (raster + release barriers) ──
+        if (const VkResult result = vkEndCommandBuffer(renderCmd); result != VK_SUCCESS) {
+            static_cast<void>(m_faultDiagnostics.fail("end_initial_graphics", result));
+            return {VK_NULL_HANDLE, VK_NULL_HANDLE};
+        }
+        const VkCommandBufferSubmitInfo gfxCmdInfo{
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+            .pNext = nullptr,
+            .commandBuffer = renderCmd,
+            .deviceMask = 0,
+        };
+        const VkSemaphoreSubmitInfo gfxSignal{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .pNext = nullptr,
+            .semaphore = m_gfxDoneSemaphores[slot],
+            .value = 0,
+            .stageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+            .deviceIndex = 0,
+        };
+        const VkSubmitInfo2 gfxSubmit{
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+            .pNext = nullptr,
+            .flags = 0,
+            .waitSemaphoreInfoCount = 0,
+            .pWaitSemaphoreInfos = nullptr,
+            .commandBufferInfoCount = 1,
+            .pCommandBufferInfos = &gfxCmdInfo,
+            .signalSemaphoreInfoCount = 1,
+            .pSignalSemaphoreInfos = &gfxSignal,
+        };
+        if (const VkResult r = vkQueueSubmit2(deviceContext().graphicsQueue, 1, &gfxSubmit, VK_NULL_HANDLE);
+            r != VK_SUCCESS) {
+            harmonia::core::Logger::error("async compute graphics submit failed: {}", static_cast<std::int32_t>(r));
+            static_cast<void>(m_faultDiagnostics.fail("initial_graphics_submit", r));
+            return {VK_NULL_HANDLE, VK_NULL_HANDLE};
+        }
 
-    // ── Submit 2: async compute (GI only) ──
-    const VkCommandBufferSubmitInfo asyncCmdInfo{
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-        .pNext = nullptr,
-        .commandBuffer = m_asyncCmdBufs[slot],
-        .deviceMask = 0,
-    };
-    const VkSemaphoreSubmitInfo asyncWaitInfo{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-        .pNext = nullptr,
-        .semaphore = m_gfxDoneSemaphores[slot],
-        .value = 0,
-        .stageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        .deviceIndex = 0,
-    };
-    const VkSemaphoreSubmitInfo asyncSignal{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-        .pNext = nullptr,
-        .semaphore = m_asyncSemaphores[slot],
-        .value = 0,
-        .stageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        .deviceIndex = 0,
-    };
-    // MOD2: timeline semaphore signal replaces the VkFence — monotonically increasing
-    // value tracks completion for this slot (the host waits for value-2 in 2 frames).
-    ++m_asyncSignalValue;
-    const VkSemaphoreSubmitInfo timelineSignalInfo{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-        .pNext = nullptr,
-        .semaphore = m_asyncTimelineSemaphore,
-        .value = m_asyncSignalValue,
-        .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-        .deviceIndex = 0,
-    };
-    const VkSemaphoreSubmitInfo asyncSignals[2] = {asyncSignal, timelineSignalInfo};
-    const VkSubmitInfo2 asyncSubmit{
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-        .pNext = nullptr,
-        .flags = 0,
-        .waitSemaphoreInfoCount = 1,
-        .pWaitSemaphoreInfos = &asyncWaitInfo,
-        .commandBufferInfoCount = 1,
-        .pCommandBufferInfos = &asyncCmdInfo,
-        .signalSemaphoreInfoCount = 2,
-        .pSignalSemaphoreInfos = asyncSignals,
-    };
-    if (const VkResult r = vkQueueSubmit2(deviceContext().asyncComputeQueue, 1, &asyncSubmit, VK_NULL_HANDLE);
-        r != VK_SUCCESS)
-        harmonia::core::Logger::error("async compute submit failed: {}", static_cast<std::int32_t>(r));
+        // ── Submit 2: async compute (GI only) ──
+        const VkCommandBufferSubmitInfo asyncCmdInfo{
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+            .pNext = nullptr,
+            .commandBuffer = m_asyncCmdBufs[slot],
+            .deviceMask = 0,
+        };
+        const VkSemaphoreSubmitInfo asyncWaitInfo{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .pNext = nullptr,
+            .semaphore = m_gfxDoneSemaphores[slot],
+            .value = 0,
+            .stageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .deviceIndex = 0,
+        };
+        const VkSemaphoreSubmitInfo asyncSignal{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .pNext = nullptr,
+            .semaphore = m_asyncSemaphores[slot],
+            .value = 0,
+            .stageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .deviceIndex = 0,
+        };
+        // MOD2: timeline semaphore signal replaces the VkFence — monotonically increasing
+        // value tracks completion for this slot (the host waits for value-2 in 2 frames).
+        ++m_asyncSignalValue;
+        const VkSemaphoreSubmitInfo timelineSignalInfo{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .pNext = nullptr,
+            .semaphore = m_asyncTimelineSemaphore,
+            .value = m_asyncSignalValue,
+            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            .deviceIndex = 0,
+        };
+        const VkSemaphoreSubmitInfo asyncSignals[2] = {asyncSignal, timelineSignalInfo};
+        const VkSubmitInfo2 asyncSubmit{
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+            .pNext = nullptr,
+            .flags = 0,
+            .waitSemaphoreInfoCount = 1,
+            .pWaitSemaphoreInfos = &asyncWaitInfo,
+            .commandBufferInfoCount = 1,
+            .pCommandBufferInfos = &asyncCmdInfo,
+            .signalSemaphoreInfoCount = 2,
+            .pSignalSemaphoreInfos = asyncSignals,
+        };
+        if (const VkResult r = vkQueueSubmit2(deviceContext().asyncComputeQueue, 1, &asyncSubmit, VK_NULL_HANDLE);
+            r != VK_SUCCESS) {
+            harmonia::core::Logger::error("async compute submit failed: {}", static_cast<std::int32_t>(r));
+            static_cast<void>(m_faultDiagnostics.fail("async_submit", r));
+            return {VK_NULL_HANDLE, VK_NULL_HANDLE};
+        }
+    }
 
     // ── Open m_stagesCmdBufs[slot] (graphics family) for scene stages ──
     VkCommandBuffer stagesCmd = m_stagesCmdBufs[slot];
-    vkResetCommandBuffer(stagesCmd, 0);
+    if (const VkResult result = vkResetCommandBuffer(stagesCmd, 0); result != VK_SUCCESS) {
+        static_cast<void>(m_faultDiagnostics.fail("reset_scene_stages", result));
+        return {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    }
     constexpr VkCommandBufferBeginInfo stagesBegin{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .pNext = nullptr,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         .pInheritanceInfo = nullptr,
     };
-    vkBeginCommandBuffer(stagesCmd, &stagesBegin);
+    if (const VkResult result = vkBeginCommandBuffer(stagesCmd, &stagesBegin); result != VK_SUCCESS) {
+        static_cast<void>(m_faultDiagnostics.fail("begin_scene_stages", result));
+        return {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    }
 
     // GRAPHICS ACQUIRE: reclaim ownership of the shared images from the async queue.
     // Layout transitions happen here (in the acquire barriers), not in the release.
@@ -881,7 +918,7 @@ std::pair<VkCommandBuffer, VkSemaphore> Application::onBeforeSceneStages(VkComma
     // Motion vectors and TAA are deferred to onSceneFrameReady on this graphics
     // command buffer, after any GI continuation has completed.
 
-    return {stagesCmd, m_asyncSemaphores[slot]};
+    return {stagesCmd, m_faultDiagnostics.enabled() ? VK_NULL_HANDLE : m_asyncSemaphores[slot]};
 }
 
 void Application::placeBoundCamera() {

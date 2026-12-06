@@ -53,8 +53,26 @@ VkResult Scene::finishBuild(const harmonia::DeviceContext& ctx, const harmonia::
     // ANI2 (PERF3): animated scenes build their TLAS update-capable so the
     // per-frame path can refit in place; static scenes keep the plain build.
     m_tlasUpdateCapable = hasAnimation();
-    return harmonia::scene_rt::buildTlas(
-        *this, ctx, pool, m_tlas, m_tlasAddress, harmonia::rt::TlasBuildOptions{.allowUpdate = m_tlasUpdateCapable});
+    if (const VkResult result =
+            harmonia::scene_rt::buildTlas(*this,
+                                          ctx,
+                                          pool,
+                                          m_tlas,
+                                          m_tlasAddress,
+                                          harmonia::rt::TlasBuildOptions{.allowUpdate = m_tlasUpdateCapable});
+        result != VK_SUCCESS) {
+        return result;
+    }
+
+    // The renderer consumes the scene-global vertex/index buffers and meshlets.
+    // Once every static BLAS has completed, its mesh-local upload has no runtime
+    // consumer. Dynamic meshes deliberately keep theirs for in-place refits.
+    for (auto& geometry : m_meshes) {
+        if (auto* mesh = dynamic_cast<harmonia::scene_rt::TriangleMesh*>(geometry.get())) {
+            mesh->releaseStaticBuildInputs();
+        }
+    }
+    return VK_SUCCESS;
 }
 
 VkResult Scene::updateTlas(const harmonia::DeviceContext& ctx, const harmonia::core::CommandPool& pool) {

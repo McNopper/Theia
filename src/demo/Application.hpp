@@ -12,6 +12,7 @@
 #include <string>
 
 #include "EnvImportanceResources.hpp"
+#include "FaultDiagnostics.hpp"
 #include "ViewAccumulation.hpp"
 #include "harmonia/app/App.hpp"
 #include "harmonia/app/IFrameCompletion.hpp"
@@ -88,6 +89,13 @@ class Application final : public harmonia::app::App,
     [[nodiscard]] harmonia::app::IFrameCompletion* frameCompletion() noexcept override {
         return m_giPass.completionRequired() ? this : nullptr;
     }
+    [[nodiscard]] VkResult captureDiagnosticError() const noexcept override { return m_faultDiagnostics.firstError(); }
+    bool reportCaptureFailure(std::string_view operation, VkResult result) noexcept override;
+    [[nodiscard]] std::expected<VkCommandBuffer, VkResult>
+    completeCaptureRendererStages(VkCommandBuffer cmd) noexcept override;
+    void endCaptureFrameDiagnostics(VkCommandBuffer cmd) noexcept override;
+    [[nodiscard]] VkResult waitCaptureFrameDiagnostics(VkSemaphore timeline,
+                                                       std::uint64_t signalValue) noexcept override;
     [[nodiscard]] std::expected<bool, VkResult> ready() noexcept override { return m_giPass.frameReady(); }
     [[nodiscard]] VkResult recordContinuation(VkCommandBuffer cmd) noexcept override {
         return m_giPass.recordContinuation(cmd);
@@ -113,6 +121,7 @@ class Application final : public harmonia::app::App,
 
   private:
     friend struct ApplicationRestirDiTemporalTestPeer;
+    class GiRecordObserver;
 
     struct CameraMatrices {
         sm::float4x4 proj;
@@ -139,6 +148,9 @@ class Application final : public harmonia::app::App,
                             const sm::float4x4& view,
                             const sm::float4x4& curViewProj) noexcept;
     void submitSingleQueueGI(VkCommandBuffer cmd, const sm::float4x4& view, const sm::float4x4& curViewProj) noexcept;
+    [[nodiscard]] std::expected<VkCommandBuffer, VkResult> isolateGiStage(VkCommandBuffer cmd,
+                                                                          GiPass::RecordStage stage) noexcept;
+    [[nodiscard]] std::expected<VkCommandBuffer, VkResult> reopenCommandBuffer(VkCommandBuffer cmd) noexcept;
     [[nodiscard]] GiPass::FrameParams buildGiFrameParams(const sm::float4x4& view,
                                                          const sm::float4x4& curViewProj) const noexcept;
     [[nodiscard]] MotionVectorPass::FrameParams buildMotionVectorParams(const sm::float4x4& curViewProj) const noexcept;
@@ -158,6 +170,8 @@ class Application final : public harmonia::app::App,
     TaaPass m_taaPass;
     /// PERF5 10a: per-pass GPU timing scaffolding (THEIA_PASS_TIMING=1) — see PassTimer.hpp.
     PassTimer m_passTimer;
+    /// Opt-in per-submission fault localization; disabled allocates no queries/timeline.
+    FaultDiagnostics m_faultDiagnostics;
     std::unique_ptr<Scene> m_scene = std::make_unique<Scene>();
 
     /// Environment importance-sampling state captured at scene-load for the per-frame GI dispatch.

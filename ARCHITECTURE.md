@@ -146,7 +146,7 @@ allow demo -> theia/camera
 
 | Layer | Module under `src/` | Content |
 |-------|----------------------|---------|
-| `host` | `demo` | `Application`, the `harmonia::app::App` subclass that implements `IRenderer` and `IFrameCompletion`. Its code is split into `Application.cpp` (frame recording, camera, resize), `ApplicationInput.cpp` (input handling) and `ApplicationCompute.cpp` (GI dispatch, the async-compute path, camera placement). Also `main.cpp`, `ViewAccumulation.hpp` and `EnvImportanceResources.hpp` |
+| `host` | `demo` | `Application`, the `harmonia::app::App` subclass that implements `IRenderer` and `IFrameCompletion`. Its code is split into `Application.cpp` (frame recording, camera, resize), `ApplicationInput.cpp` (input handling), `ApplicationCompute.cpp` (GI dispatch and the async-compute path) and `ApplicationDiagnostics.cpp` (optional isolated stage submission). `FaultDiagnostics` owns finite completion observation and timestamp queries. Also `main.cpp`, `ViewAccumulation.hpp` and `EnvImportanceResources.hpp` |
 | `renderer` | `theia/renderer` | `ForwardRenderer`, the rasterizer (`ForwardRenderer.cpp`), `PassTimer`, and the two small headers the other modules of the layer share: `RendererConstants.hpp` and `ShaderPath.hpp` |
 | `renderer` | `theia/pipelines` | The pipeline and descriptor-set-layout creation of `ForwardRenderer` (`ForwardRendererPipelines.cpp`) |
 | `renderer` | `theia/cull` | `GpuCullPass`, `GpuDrivenState`, `LightCuller` |

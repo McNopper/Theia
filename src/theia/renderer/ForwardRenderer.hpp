@@ -161,7 +161,7 @@ class ForwardRenderer {
         sm::float4x4 viewProj; ///< row-major — mul(pos, viewProj) = VP * pos directly
         sm::float4x4 view;
         sm::float4 cameraPos;  ///< xyz = world-space camera position
-        float exposure = 0.0f; ///< 1 / (1.2 * 2^EV100) — same as Hyperion
+        float exposure = 0.0f; ///< 1 / 2^EV100 (Cycles film_exposure convention) — same as Hyperion
         std::uint32_t lightCount = 0;
         std::uint32_t emissiveTriangleCount = 0;
         std::uint32_t tilesX = 0; ///< screen width / 16

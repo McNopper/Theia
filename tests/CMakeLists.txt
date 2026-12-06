@@ -17,6 +17,7 @@ set(THEIA_MODULE_TEST_SOURCES
     module/test_view_accumulation_contract.cpp
     module/test_cli_flags.cpp
     module/test_pass_timer.cpp
+    module/test_fault_diagnostics.cpp
     module/test_sms_scene.cpp
     module/test_sms_gi_frame.cpp
     module/test_sms_resampling.cpp
@@ -26,6 +27,7 @@ set(THEIA_MODULE_TEST_SOURCES
     module/test_gi_haze.cpp
     module/test_push_constants.cpp
     module/test_restir_di_temporal.cpp
+    module/test_storage_layout.cpp
 )
 
 add_executable(theia_module_tests ${THEIA_MODULE_TEST_SOURCES})
@@ -43,10 +45,11 @@ set(COMPILE_SLANG_EXTRA_DEPENDS "${PROJECT_SOURCE_DIR}/shaders/sms_resampling.sl
     "${HARMONIA_SHADER_SOURCE_DIR}/bsdf.slang"
     "${HARMONIA_SHADER_SOURCE_DIR}/bsdf_shared.slang"
     "${HARMONIA_SHADER_SOURCE_DIR}/common.slang"
+    "${PROJECT_SOURCE_DIR}/shaders/gi_reservoir.slang"
     "${HARMONIA_SHADER_SOURCE_DIR}/gpu_types.slang"
     "${HARMONIA_SHADER_SOURCE_DIR}/rng.slang")
 compile_slang_shaders(theia_sms_test_shaders "${CMAKE_CURRENT_BINARY_DIR}/shaders" sms_scene_test.slang
-    sms_resampling_test.slang sms_shift_test.slang forward_tangent_test.slang haze_test.slang)
+    sms_resampling_test.slang sms_shift_test.slang forward_tangent_test.slang haze_test.slang storage_roundtrip_test.slang)
 unset(COMPILE_SLANG_EXTRA_DEPENDS)
 unset(COMPILE_SLANG_SHADER_ROOT)
 unset(COMPILE_SLANG_EXTRA_INCLUDE_DIRS)

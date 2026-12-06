@@ -497,8 +497,8 @@ shows the frame rate, frame time and EV100.
 ### Debug environment variables
 
 All of them are read once at start-up. "Set" means any value except an empty one or one starting
-with `0`. `THEIA_SMS_DIAGNOSTICS` and `THEIA_PASS_TIMING` take exactly the value `1`; every other
-value keeps the feature off.
+with `0`. `THEIA_SMS_DIAGNOSTICS`, `THEIA_PASS_TIMING` and `THEIA_FAULT_STAGE_ISOLATION` take
+exactly the value `1`; every other value keeps the feature off.
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
@@ -514,6 +514,7 @@ value keeps the feature off.
 | `THEIA_SMS_DIAGNOSTICS=1` | unset | Allocate a 64-slot diagnostics buffer and log manifold-sampling counters after each frame |
 | `THEIA_DEBUG_RAY_HIT_MODE=<f>` | `0` | Debug view of the primary ray hit, drawn by the forward pass instead of its shading. `1`: base colour of the re-traced hit. `2`: its shaded radiance without normal maps, which is direct light and emission only, so a scene lit only by the environment renders black. `3`: on the transparent pass the material index as colour (0 red, 1 green, 2 blue, anything else yellow); on the opaque pass it behaves as `2`. Clamped to 0..6; values above 3 have no effect |
 | `THEIA_PASS_TIMING=1` | unset | Log the GPU time of the GI, motion-vector and TAA passes once per frame, for example `timing: gi 4.32 ms \| motion 0.10 ms \| taa 0.62 ms` |
+| `THEIA_FAULT_STAGE_ISOLATION=1` | unset | Offscreen, non-SMS async-capture fault localization: submit and observe initial graphics, GI emit, indirect replay, GI combine, motion and final graphics separately. Log 64-bit GPU timestamp intervals, finite host waits, frame/slot/queue/signal identities and total frame wall time. Query timeout/unavailability is pending, not a TDR diagnosis. This diagnostic changes scheduling and is not a production performance or parity mode |
 | `HARMONIA_FRAME_TIMING=1` (a switch of the shared library) | unset | With `--output`: wait for each accumulation frame and log its render time (`frame_timing_ms:<i>:<ms>`); Theia adds `camera_timing_ms:<ms>` for extracting a node-bound camera's pose from the evaluated scene and `tick_timing_ms: stamp <ms> \| tlas <ms>` for evaluating and stamping the instances, then synchronizing their transform/bounds buffers and updating the acceleration structure |
 
 The toggles of the shared library that Theia runs with — the pipeline binary cache
