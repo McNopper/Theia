@@ -544,6 +544,75 @@ GiHit traceClosestHit(float3 origin, float3 dir, float maxDist, float tMin) {
     // Cut-out geometry is non-opaque, so its hits arrive as candidates. Commit them
     // all: for camera/indirect rays the OpenPBR opacity mix is resolved by the shared
     // estimator's stochastic pass-through gate at the surface, exactly as it is for
+/// Bulk-subsurface walk exit (Cycles subsurface_scatter -> subsurface_shader_data_setup).
+/// OpenPBR defines the subsurface slab as a dielectric interface over a volume and leaves the
+/// medium transport to the implementation; the reference renderer uses the BSSRDF
+/// approximation in which the walk ends at its first contact with the object's EXTERIOR - no
+/// exit Fresnel, no total internal reflection; an interior cavity wall reflects the walk
+/// (mediumAtExterior) - and the exit point becomes a WHITE-DIFFUSE
+/// vertex for ALL light: emissive-triangle, environment and analytic NEE with the usual MIS
+/// pairing, then a cosine-weighted continuation, exactly a Lambertian surface of unit albedo
+/// (the medium's color rides the walk's throughput). Cycles re-enters the exit point from the
+/// outside ("Pretend ray is coming from the outside"), so the exit normal is front-facing and
+/// `wo` is the walk's outgoing direction. On return `origin`/`dir` hold the continuation; the
+/// path may have been terminated (invalid sample or Russian roulette). Identical 1:1 with
+/// Hyperion's shadeBulkSssExit: both call the shared integrateSurface with the same material.
+void shadeBulkSssExit<T : ITracer>(inout PathState state, inout float3 origin, inout float3 dir,
+                                   GiHit h, T tracer, uint analyticLightCount)
+{
+    const float3 wo        = dir;         // the walk's outgoing direction, leaving the walk region
+    // Exit normals point ALONG the walk direction (Hyperion's shadeBulkSssExit explains why):
+    // into the exterior, or into an interior cavity at a contact with a surface that faces the
+    // walk. GiHit.geoNormal is the RAW outward-winding normal, never pre-flipped.
+    const float3 N    = dot(h.shadingNormal, wo) >= 0.0 ? h.shadingNormal : -h.shadingNormal;
+    const float3 geoN = dot(h.geoNormal,     wo) >= 0.0 ? h.geoNormal     : -h.geoNormal;
+
+    // Leaving the medium restores the radiance scale the entry transport divided out - the
+    // same factor mediumResolveExit applies to a refractive exit into air.
+    state.throughput *= transmissionTransportScale(1.0 / max(state.mediumEta, 1.0e-4), false);
+    state.insideMedium  = false;
+    // The walk is over; no later segment may inherit its classification.
+    state.mediumBulkSss = false;
+
+    float3 tangent, bitangent;
+    buildAnisotropyFrame(N, h.tangent, tangent, bitangent);
+    SurfaceHit surf;
+    surf.position  = h.worldPos;
+    surf.shadowPos = h.worldPos;
+    surf.normal    = N;
+    surf.geoNormal = geoN;
+    surf.backface  = false;
+    surf.T = tangent; surf.B = bitangent;
+    surf.coatN = N; surf.coatT = tangent; surf.coatB = bitangent;
+    surf.mat  = whiteDiffuseExitMaterial();
+    surf.wo   = wo;
+    surf.matte = false;
+
+    // Depth parity with Hyperion: its raygen charges the entry vertex's continuation segment
+    // before the walk and no walk segment, so the exit vertex is shaded at entry depth + 1 -
+    // the depth the next real vertex would get. Only the RR start and the depth-0 rules read it.
+    ++state.depth;
+    // Reconnection-shift bookkeeping: the exit vertex must stay invisible to the capture. A
+    // captured target's surface identity is harvested by the main loop from ITS OWN hit, which
+    // this vertex does not have, and a replayed hop always starts at a real surface - so the
+    // vertex neither takes part in the capture decision nor counts as a surface.
+    const uint savedSurfaceCount = state.surfaceCount;
+    const uint savedCaptureRe    = state.captureRe;
+    state.captureRe = 0u;
+    integrateSurface(tracer, surf,
+        emissiveTriangleCount, emissiveTriangles, emissiveCdf,
+        envMarginalCdf, envConditionalCdf,
+        envImportanceWidth, envImportanceHeight, hasEnvMap != 0u, envLuminanceScale, lensParams.environmentRotation,
+        t_envMap, s_env, lights, analyticLightCount, true, state);
+    state.captureRe     = savedCaptureRe;
+    state.surfaceCount = savedSurfaceCount;
+    if (state.terminated) {
+        return;
+    }
+    origin = state.nextOrigin;
+    dir    = state.nextDirection;
+}
+
     // opaque geometry. (An opacity micromap still culls provably-transparent
     // microtriangles before they ever become candidates — the same answer, less work.)
     while (q.Proceed()) {
@@ -562,9 +631,10 @@ GiHit traceClosestHit(float3 origin, float3 dir, float maxDist, float tMin) {
 /// G9/G10: run the volumetric random walk inside the compute GI loop. All walk math
 /// (free-flight, scatter, boundary transmittance, Fresnel exit/TIR) lives in Harmonia's shared
 /// `medium_walk` module — identical 1:1 with Hyperion's raygen/miss/closesthit, so it can never
-/// drift. Consumes its own bounded budget (does NOT count against the surface bounce budget). On
-/// exit, updates origin/dir to the refracted ray leaving the medium and clears insideMedium; on
-/// absorption terminates the path.
+/// drift. Consumes its own bounded budget (does NOT count against the surface bounce budget). A
+/// bulk-subsurface walk leaves through its white-diffuse exit vertex (shadeBulkSssExit), a
+/// transmission volume through the refracted ray; both clear insideMedium and leave origin/dir
+/// on the continuation. On absorption or budget exhaustion the path is terminated.
 void runMediumWalk<T : ITracer>(inout PathState state, inout float3 origin, inout float3 dir, inout SmsPathState smsPath, T tracer, uint analyticLightCount) {
     // Safety net only — kills paths without compensation, so it must stay far above any
     // physical walk (a diffusive white-medium walk needs ~(R/MFP)^2 events). See Hyperion
@@ -592,29 +662,38 @@ void runMediumWalk<T : ITracer>(inout PathState state, inout float3 origin, inou
             continue;
         }
 
-        // Boundary crossing at h.dist — transmittance, then Fresnel exit/TIR.
+        if (bulkSssExit) {
+            shadeBulkSssExit(state, origin, dir, h, tracer, analyticLightCount);
+            return;
+        }
+        // Boundary crossing at h.dist: transmittance, then the exit. A bulk-subsurface walk
+        // ends here at its exterior contact as a white-diffuse vertex (shadeBulkSssExit) and
+        // reflects at an interior cavity wall (mediumAtExterior); a transmission-volume walk
+        // resolves a Fresnel-weighted refractive exit or (total) internal reflection.
         mediumBoundaryTransmittance(state.throughput, state.mediumSigmaT, state.mediumAlbedo, pureAbsorption, h.dist);
-        float3 outOrigin, outDir;
-        bool exited = mediumResolveExit(state.throughput, state.seed, state.mediumEta, dir, h.geoNormal, h.worldPos,
-                                         outOrigin, outDir);
+        const bool bulkSssExit = state.mediumBulkSss && mediumAtExterior(dir, h.geoNormal);
+        // Initialized to the incoming ray: only the refractive branch writes them, and the
+        // bulk-subsurface branch returns before they are read.
+        float3 outOrigin = origin, outDir = dir;
+        bool exited = bulkSssExit;
+        if (!bulkSssExit) {
+            exited = mediumResolveExit(state.throughput, state.seed, state.mediumEta, dir, h.geoNormal, h.worldPos,
+                                       outOrigin, outDir);
+        }
         smsAdvancePathMediumBoundary(smsPath,exited,uint2(h.instanceIndex,h.materialIdx),pureAbsorption,dir,h.geoNormal);
         dir = outDir;
         origin = outOrigin;
         if (exited) {
-            state.insideMedium = false;
-            // Cycles parity (kernel/integrator/subsurface.h subsurface_shader_data_setup):
-            // the walk's exit point is a WHITE-DIFFUSE vertex (weight 1 - the medium's color
-            // rides the walk's throughput). Analytic lights are NEE-only and unreachable by
-            // rays, so they must be collected HERE at full weight (mirrors Hyperion's
-            // shadeMediumBoundary exit vertex; Theia has no BSDF-side analytic light hits,
-            // so no walkExitTail-style suppression is needed).
-            if (analyticLightCount > 0u) {
-                const SurfaceHit exitSurf = makeSurfaceHit(h, -dir);
-                if (isOpenPbrBulkSss(exitSurf.mat)) {
-                    state.radiance += state.throughput * evalAnalyticLightNEE(
-                        tracer, exitSurf, lights, analyticLightCount, state.seed, true);
-                }
-            }
+            state.insideMedium  = false;
+            state.mediumBulkSss = false;
+            // Tail-only MIS repair, mirroring Hyperion's shadeMediumBoundary: the refracted
+            // continuation of a transmission-volume walk is unpaired - nothing at the exit
+            // sampled its direction - so an emitter or the environment it hits directly takes
+            // full weight. Left in place, the entry vertex's BSDF pdf/type would discount the
+            // environment against an NEE that never sampled this direction (the loop's env
+            // MIS) and make the emission guard drop a directly hit emitter.
+            state.specularBounce = true;
+            state.lastBsdfPdf    = 1.0e30;
             return;
         }
     }
@@ -1328,6 +1407,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
     bool recHarvested = false;
     float3 recRadianceAfterXk = 0.0.xxx;
 
+    state.mediumBulkSss = false;
     PathState state;
     state.radiance = 0.0.xxx;
     state.throughput = 1.0.xxx;
@@ -1438,6 +1518,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
         // shadowing that attenuates NEE, keeping the MIS integrand identical across
         // techniques (mirrors the shared integrateSurface, which covers bounce 1+).
         float gPrim;
+        state.mediumBulkSss = bs.mediumBulkSss;
         float fPrim = shadowTerminatorFactor(primary.normal, primary.geoNormal,
                                              normalize(bs.direction), gPrim);
         if (fPrim <= 0.0) {
