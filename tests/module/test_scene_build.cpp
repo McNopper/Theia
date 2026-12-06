@@ -63,10 +63,16 @@ TEST_F(RtFixture, Scene_SynthesizesLightFromEmissiveMesh) {
     EXPECT_TRUE(scene.emissiveTriangleBuffer().isValid());
 }
 
-TEST_F(RtFixture, Scene_BuildEmptyFails) {
+TEST_F(RtFixture, Scene_BuildsInstanceFreeScene) {
+    // An instance-free scene is legal (a pure environment render): Harmonia's SceneBase accepts it
+    // and the renderer builds an empty TLAS, so nothing fails and nothing is lit.
     Scene scene;
     const VkResult result = scene.build(deviceCtx(), commandPool());
-    EXPECT_EQ(result, VK_ERROR_INITIALIZATION_FAILED);
+    EXPECT_EQ(result, VK_SUCCESS) << "scene.build() failed: VkResult=" << static_cast<int>(result);
+    EXPECT_EQ(scene.instanceCount(), 0U);
+    EXPECT_NE(scene.tlas(), VK_NULL_HANDLE);
+    EXPECT_EQ(scene.lightCount(), 0U);
+    EXPECT_EQ(scene.emissiveTriangleCount(), 0U);
 }
 
 TEST_F(RtFixture, Scene_DoesNotSynthesizeLightsForNonEmissiveGeometry) {
