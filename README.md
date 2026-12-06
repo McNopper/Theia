@@ -90,7 +90,7 @@ Playground** in its four camera views, and **Amazon Lumberyard Bistro** (ORCA co
 without the analytic light for rasterization - the environment and the emissive surfaces light them:
 the exterior and the wine cellar. Both are release assets of Aether v1.1.0-pre-alpha, as TOML only.
 
-**OpenPBR Shader Playground Copyright 2024 Adobe. All rights reserved.**
+OpenPBR Shader Playground Copyright 2024 Adobe. All rights reserved.
 
 *Amazon Lumberyard Bistro* by Amazon Lumberyard, distributed through NVIDIA's Open Research Content
 Archive (ORCA), licensed under CC BY 4.0.
