@@ -7,7 +7,7 @@
 cbuffer SkyPC {
     float4x4 invViewProj; // row-major (VP)^{-1}; mul(M, v) column-vector convention
     float4   cameraPos;    // xyz = world-space camera position
-    float    exposure;     // 1 / (1.2 * 2^EV100)
+    float    exposure;     // 1 / 2^EV100 (Cycles film_exposure convention)
     uint     hasEnv;       // 1 = sample env map, 0 = black
     uint     _pad0;
     uint     _pad1;

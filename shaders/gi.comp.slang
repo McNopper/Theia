@@ -39,7 +39,7 @@ cbuffer GiPC {
     float4x4 view;                  // view matrix (row-major; mul(M, v) convention — matches -matrix-layout-row-major)
     float4x4 prevViewProj;          // GI2 Phase 3: previous-frame view-projection for inline temporal reprojection
     float4   cameraPos;             // xyz = world-space camera position
-    float    exposure;              // 1 / (1.2 * 2^EV100) — matches forward pass
+    float    exposure;              // 1 / 2^EV100 (Cycles film_exposure convention) — matches forward pass
     uint     frameSampleIndex;      // per-frame sample counter (drives RNG decorrelation across accumulated frames)
     uint     rngBaseSeed;           // base seed for composeRngSeed()
     uint     emissiveTriangleCount; // number of emissive triangles for NEE
@@ -565,12 +565,15 @@ GiHit traceClosestHit(float3 origin, float3 dir, float maxDist, float tMin) {
 /// drift. Consumes its own bounded budget (does NOT count against the surface bounce budget). On
 /// exit, updates origin/dir to the refracted ray leaving the medium and clears insideMedium; on
 /// absorption terminates the path.
-void runMediumWalk(inout PathState state, inout float3 origin, inout float3 dir,inout SmsPathState smsPath) {
-    const uint kMaxMediumWalk = 256u;
+void runMediumWalk<T : ITracer>(inout PathState state, inout float3 origin, inout float3 dir, inout SmsPathState smsPath, T tracer, uint analyticLightCount) {
+    // Safety net only — kills paths without compensation, so it must stay far above any
+    // physical walk (a diffusive white-medium walk needs ~(R/MFP)^2 events). See Hyperion
+    // raygen.slang: cap 256 biased the dense white furnace to 0.827, 131072 renders it exact.
+    const uint kMaxMediumWalk = 131072u;
     const bool pureAbsorption = mediumIsPureAbsorber(state.mediumAlbedo);
     if (!pureAbsorption) { smsPath.kind=0u; smsPath.prefixSpecular=false; }
     for (uint i = 0u; i < kMaxMediumWalk && state.insideMedium && !state.terminated; ++i) {
-        float freeDist = mediumSampleFreeFlight(state.mediumSigmaT, state.mediumAlbedo, state.seed);
+        float freeDist = mediumSampleFreeFlight(state.mediumSigmaT, state.mediumAlbedo, state.throughput, state.seed);
 
         GiHit h = traceClosestHit(origin, dir, freeDist, 0.0);
         if (!h.hit) {
@@ -590,7 +593,7 @@ void runMediumWalk(inout PathState state, inout float3 origin, inout float3 dir,
         }
 
         // Boundary crossing at h.dist — transmittance, then Fresnel exit/TIR.
-        mediumBoundaryTransmittance(state.throughput, state.mediumSigmaT, pureAbsorption, h.dist);
+        mediumBoundaryTransmittance(state.throughput, state.mediumSigmaT, state.mediumAlbedo, pureAbsorption, h.dist);
         float3 outOrigin, outDir;
         bool exited = mediumResolveExit(state.throughput, state.seed, state.mediumEta, dir, h.geoNormal, h.worldPos,
                                          outOrigin, outDir);
@@ -599,15 +602,28 @@ void runMediumWalk(inout PathState state, inout float3 origin, inout float3 dir,
         origin = outOrigin;
         if (exited) {
             state.insideMedium = false;
+            // Cycles parity (kernel/integrator/subsurface.h subsurface_shader_data_setup):
+            // the walk's exit point is a WHITE-DIFFUSE vertex (weight 1 - the medium's color
+            // rides the walk's throughput). Analytic lights are NEE-only and unreachable by
+            // rays, so they must be collected HERE at full weight (mirrors Hyperion's
+            // shadeMediumBoundary exit vertex; Theia has no BSDF-side analytic light hits,
+            // so no walkExitTail-style suppression is needed).
+            if (analyticLightCount > 0u) {
+                const SurfaceHit exitSurf = makeSurfaceHit(h, -dir);
+                if (isOpenPbrBulkSss(exitSurf.mat)) {
+                    state.radiance += state.throughput * evalAnalyticLightNEE(
+                        tracer, exitSurf, lights, analyticLightCount, state.seed, true);
+                }
+            }
             return;
         }
     }
     if (state.insideMedium) { state.terminated = true; }
 }
 
-void runMediumWalk(inout PathState state,inout float3 origin,inout float3 dir) {
+void runMediumWalk<T : ITracer>(inout PathState state, inout float3 origin, inout float3 dir, T tracer, uint analyticLightCount) {
     SmsPathState unowned=makeSmsPathState(0u,uint2(0,0),false);
-    runMediumWalk(state,origin,dir,unowned);
+    runMediumWalk(state,origin,dir,unowned,tracer,analyticLightCount);
 }
 
 /// Hard cap on OpenPBR opacity pass-throughs (null interactions) a single path may
@@ -1458,7 +1474,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
 
     // G9/G10: if the primary continuation entered a medium, walk it before the surface loop.
     if (state.insideMedium) {
-        runMediumWalk(state, origin, dir,smsPath);
+        runMediumWalk(state, origin, dir, smsPath, tracer, lensParams.analyticLightCount);
     }
 
     // An OpenPBR opacity pass-through selects the ambient-medium side of
@@ -1778,7 +1794,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
         // run the shared volumetric random walk here (its own bounded budget) before resuming
         // the surface bounce loop from the refracted exit ray.
         if (state.insideMedium) {
-            runMediumWalk(state, origin, dir,smsPath);
+            runMediumWalk(state, origin, dir, smsPath, tracer, lensParams.analyticLightCount);
             if (state.terminated) {
                 break;
             }

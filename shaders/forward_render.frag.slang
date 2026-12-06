@@ -23,7 +23,7 @@ cbuffer ForwardPC {
     float4x4 viewProj;
     float4x4 view;
     float4   cameraPos;             // xyz = world-space camera position
-    float    exposure;              // 1 / (1.2 * 2^EV100)
+    float    exposure;              // 1 / 2^EV100 (Cycles film_exposure convention)
     uint     lightCount;
     uint     emissiveTriangleCount;
     uint     tilesX;                // tiles per screen row (screenWidth / 16)

@@ -74,7 +74,7 @@ void produceSmsReceiver(uint2 pixel,GiHit initialHit,SurfaceHit initialSurface) 
         smsAdvancePathSurface(path,surface,state,hit.geoNormal,uint2(hit.instanceIndex,hit.materialIdx),remaining,false);
         if (state.terminated || !path.prefixSpecular) return;
         float3 origin=state.nextOrigin,direction=state.nextDirection;
-        if (state.insideMedium) runMediumWalk(state,origin,direction,path);
+        if (state.insideMedium) runMediumWalk(state,origin,direction,path,tracer,lensParams.analyticLightCount);
         if (state.terminated || !path.prefixSpecular) return;
         hit=traceClosestHit(origin,direction,kInf,0.0);
         if (!hit.hit) return;
