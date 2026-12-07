@@ -144,7 +144,11 @@ Decided and closed:
    of the generic estimator: Slang inlines the generic estimator at each call site, and one copy costs
    about 200 s and 8 GiB. The other entries are small (`replayMain` 35 s and 4.9 GiB, `combineMain` 1 s).
    The local build on 32 GiB and the suite pass. One copy is not enough either: before the walk-exit
-   commits the compile already needed 17.2 GiB. Next action: a compile-cost work item on this kernel -
+   commits the compile already needed 17.2 GiB. The optimizer level is not the fix: at Slang's default level (no -O
+   flag) the kernel compiles in 28 s and 1.5 GiB and renders three scenes with the same per-frame time and the same
+   image (mean difference 0.000), but `SmsGiSdsFrameFixture.SpecularCameraPrefixMatchesIndependentVirtualEmitterEnergy`
+   never finishes with that module (one core spinning, the GPU idle; it passes with -O2). Next action: a compile-cost
+   work item on this kernel -
    the exit vertex through the loop's own call site (which changes the loop's bookkeeping and needs a
    parity run) and the cost of one copy - then re-measure against these numbers.
 
