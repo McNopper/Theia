@@ -336,12 +336,14 @@ jobs:
           $tc = Join-Path $root 'scripts/buildsystems/vcpkg.cmake'
           if (-not (Test-Path $tc)) { throw "vcpkg toolchain not found at $tc" }
           $ws = ($PWD.Path -replace '\\', '/')
+          # The GI kernel is compiled without Slang's optimizer here: its -O2 compile needs 24 GiB (CMakeLists.txt).
           cmake -S Theia -B Theia/build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
             "-DCMAKE_TOOLCHAIN_FILE=$tc" `
             -DFETCHCONTENT_SOURCE_DIR_HARMONIA="$ws/Harmonia" `
             -DFETCHCONTENT_SOURCE_DIR_AETHER="$ws/Aether" `
-            -DFETCHCONTENT_SOURCE_DIR_SLANG_MATH="$ws/slang-math"
+            -DFETCHCONTENT_SOURCE_DIR_SLANG_MATH="$ws/slang-math" `
+            -DTHEIA_CI_GI_KERNEL_UNOPTIMIZED=ON
 
       - name: Configure (Linux)
         if: runner.os == 'Linux'
@@ -350,12 +352,14 @@ jobs:
           tc="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           [ -e "$tc" ] || { echo "vcpkg toolchain not found at $tc"; exit 1; }
           ws="$PWD"
+          # The GI kernel is compiled without Slang's optimizer here: its -O2 compile needs 24 GiB (CMakeLists.txt).
           cmake -S Theia -B Theia/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_TOOLCHAIN_FILE="$tc" \
             -DFETCHCONTENT_SOURCE_DIR_HARMONIA="$ws/Harmonia" \
             -DFETCHCONTENT_SOURCE_DIR_AETHER="$ws/Aether" \
-            -DFETCHCONTENT_SOURCE_DIR_SLANG_MATH="$ws/slang-math"
+            -DFETCHCONTENT_SOURCE_DIR_SLANG_MATH="$ws/slang-math" \
+            -DTHEIA_CI_GI_KERNEL_UNOPTIMIZED=ON
 
       - name: Build
         run: cmake --build Theia/build

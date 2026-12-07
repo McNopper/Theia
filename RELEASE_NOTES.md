@@ -1,4 +1,4 @@
-# Theia v1.1.0-pre-alpha (2026-12-06) — prerelease
+# Theia v1.1.0-pre-alpha (2026-12-07) — prerelease
 
 Consumes **Harmonia v1.1.0-pre-alpha + Aether v1.1.0-pre-alpha**: OpenPBR Surface 1.1.2 in name,
 type, default and unit, converted when the scene is loaded. It is a prerelease: the Shader
@@ -11,11 +11,16 @@ Playground alignment is not complete.
   and `geometry_tangent`. The coat maps remain applied by the GI pass only (`PLAN.md`, known
   limitations).
 - Every emitter is a light source: an emitter that was visible only is sampled like any other.
+- Continuous integration compiles the GI kernel (`gi.comp.slang`) without Slang's optimizer
+  (`THEIA_CI_GI_KERNEL_UNOPTIMIZED`): its `-O2` compile needs 431 s and 23.8 GiB of memory, more than a hosted
+  runner has. Local and release builds keep `-O2`; the kernel is unchanged. The cost of that compile is a recorded
+  work item (`PLAN.md`, known limitations).
 - The README gallery is regenerated, and it gains the four Shader Playground views and the two Bistro scenes (exterior and wine cellar).
 
 ## Verification
 
 - Test suites: 110 of 110 pass.
+- Continuous integration: the lint job and the Windows and Linux build jobs pass.
 - Parity with Hyperion over the manifest: 14 of 15 pass; `shaderball_transmission` fails Rel-MSE
   with 286.19 against 250, the same value as before this release (known variance; the limit is not
   changed).

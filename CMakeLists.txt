@@ -401,6 +401,17 @@ find_package(meshoptimizer CONFIG REQUIRED)
 # Harmonia's shared Slang modules (env_sample, math, bsdf, …) are the source
 # of truth; add their directory so slangc resolves imports from there.
 set(COMPILE_SLANG_EXTRA_INCLUDE_DIRS "${HARMONIA_SHADER_SOURCE_DIR}")
+# Continuous integration compiles the GI kernel without Slang's optimizer. At -O2 the main entry
+# of gi.comp.slang needs 431 s and 23.8 GiB of memory - Slang inlines the estimator at each of its
+# two call sites, the path loop and the medium-walk exit - which is more than a hosted runner has.
+# CI only proves that the sources build; it runs no test. Every build that is run keeps -O2: with
+# the unoptimized kernel, SmsGiSdsFrameFixture.SpecularCameraPrefixMatchesIndependentVirtualEmitter
+# Energy never finishes (PLAN.md, known limitations).
+option(THEIA_CI_GI_KERNEL_UNOPTIMIZED "Compile the GI kernel without Slang optimization (-O0); for continuous integration only" OFF)
+set(THEIA_GI_SHADERS gi.comp.slang gi.comp.slang:replayMain gi.comp.slang:combineMain)
+if(THEIA_CI_GI_KERNEL_UNOPTIMIZED)
+    list(REMOVE_ITEM THEIA_ENTRY_SHADERS ${THEIA_GI_SHADERS})
+endif()
 set(COMPILE_SLANG_EXTRA_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gi_sms.slang"
     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gi_reservoir.slang"
     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sms_context.slang"
@@ -410,6 +421,11 @@ set(COMPILE_SLANG_EXTRA_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gi_sms.slan
     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/thin_lens.slang"
     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_tangent.slang")
 compile_slang_shaders(theia_shaders "${THEIA_SHADER_OUTPUT_DIR}" ${THEIA_ENTRY_SHADERS})
+if(THEIA_CI_GI_KERNEL_UNOPTIMIZED)
+    set(COMPILE_SLANG_OPTIMIZATION "-O0")
+    compile_slang_shaders(theia_gi_shaders "${THEIA_SHADER_OUTPUT_DIR}" ${THEIA_GI_SHADERS})
+    unset(COMPILE_SLANG_OPTIMIZATION)
+endif()
 unset(COMPILE_SLANG_EXTRA_DEPENDS)
 unset(COMPILE_SLANG_EXTRA_INCLUDE_DIRS)
 
@@ -499,6 +515,9 @@ target_link_libraries(theia_postfx
 
 add_library(theia_demo STATIC ${THEIA_DEMO_SOURCES})
 add_dependencies(theia_demo theia_shaders)
+if(THEIA_CI_GI_KERNEL_UNOPTIMIZED)
+    add_dependencies(theia_demo theia_gi_shaders)
+endif()
 target_link_libraries(theia_demo
     PUBLIC theia_project_options theia_vulkan_sdk harmonia::harmonia
            theia_renderer theia_cull theia_gi theia_postfx theia_scene theia_camera

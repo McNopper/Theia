@@ -135,22 +135,19 @@ Decided and closed:
    ORM, opacity, weight, colour and emission maps and the two per-input maps, and honours an authored
    `geometry_normal` and `geometry_tangent`. The coat normal, tangent and coat tangent maps and the authored
    coat vectors are applied by the GI pass and by Hyperion only; no scene in the repositories authors them.
-9. Continuous integration cannot build the GI kernel. The `main` entry of `gi.comp.slang` needs 431 s and
-   23.8 GiB to compile with the SDK's Slang (measured on the reference machine, SDK 1.4.363.1); a GitHub runner
-   has 16 GB, so the windows and ubuntu jobs of the build workflow stop with `error[E99998]` (run 47701951403).
-   At the last green state (2026-11-30) the same compile took 98 s and 8.1 GiB. The estimator commits of
-   2026-12-04 raised it to 184 s and 16.9 GiB; the walk-exit commits of 2026-12-06 doubled it again:
-   `shadeBulkSssExit` calls the shared `integrateSurface` from inside the medium walk, a nested instantiation
-   of the generic estimator: Slang inlines the generic estimator at each call site, and one copy costs
-   about 200 s and 8 GiB. The other entries are small (`replayMain` 35 s and 4.9 GiB, `combineMain` 1 s).
-   The local build on 32 GiB and the suite pass. One copy is not enough either: before the walk-exit
-   commits the compile already needed 17.2 GiB. The optimizer level is not the fix: at Slang's default level (no -O
-   flag) the kernel compiles in 28 s and 1.5 GiB and renders three scenes with the same per-frame time and the same
-   image (mean difference 0.000), but `SmsGiSdsFrameFixture.SpecularCameraPrefixMatchesIndependentVirtualEmitterEnergy`
-   never finishes with that module (one core spinning, the GPU idle; it passes with -O2). Next action: a compile-cost
-   work item on this kernel -
-   the exit vertex through the loop's own call site (which changes the loop's bookkeeping and needs a
-   parity run) and the cost of one copy - then re-measure against these numbers.
+9. The GI kernel needs 24 GiB to compile at -O2, more than a continuous-integration runner has. The `main` entry of
+   `gi.comp.slang` needs 431 s and 23.8 GiB with the SDK's Slang (measured on the reference machine, SDK 1.4.363.1);
+   the windows and ubuntu jobs stopped with `error[E99998]` (run 47701951403). Since 2026-12-07 continuous integration
+   compiles it without optimization (`THEIA_CI_GI_KERNEL_UNOPTIMIZED`): it proves that the sources build, and the local
+   build proves on every run that the kernel compiles at -O2. At the last green state (2026-11-30) the same compile
+   took 98 s and 8.1 GiB. At -O2 Slang inlines the estimator at each of its two call sites, the path loop and the walk
+   exit. Measured by removing pieces: the bare loop 8.6 GiB, with one estimator copy 16.5 GiB, with the walk and its
+   second copy 23.8 GiB - so neither a single copy nor the loop alone fits a 16 GB runner. The optimizer level is not
+   the fix: at Slang's default level the kernel compiles in 28 s and 1.5 GiB and renders three scenes with the same
+   per-frame time and the same image (mean difference 0.000), but `SmsGiSdsFrameFixture.SpecularCameraPrefixMatches
+   IndependentVirtualEmitterEnergy` never finishes with that module (one core spinning, the GPU idle; it passes with
+   -O2). Next action: a compile-cost work item on this kernel - one estimator copy, and the cost of the loop and of one
+   copy - then re-measure against these numbers and drop the CI switch.
 
 ### ReSTIR-PT refinements
 
@@ -256,7 +253,7 @@ are pushed together with the release commits.
 
 The release history, newest first.
 
-### v1.1.0-pre-alpha (2026-12-06)
+### v1.1.0-pre-alpha (2026-12-07)
 
 - Consumes Harmonia and Aether v1.1.0-pre-alpha. The forward shading reads the same 18 texture
   maps as the GI pass and takes the authored base normal and tangent; every emitter is a light
