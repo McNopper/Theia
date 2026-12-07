@@ -88,7 +88,7 @@ with 256 accumulated frames at 1280×720.
 Two external scenes, converted to Aether TOML and loaded like any other scene. The **OpenPBR Shader
 Playground** in its four camera views, and **Amazon Lumberyard Bistro** (ORCA core) as static scenes
 without the analytic light for rasterization - the environment and the emissive surfaces light them:
-the exterior and the wine cellar. Both are release assets of Aether v1.1.0-pre-alpha, as TOML only.
+the exterior and the wine cellar. Both are a separate download from the Aether repository (`scenes-v1.1.0-pre-alpha`), as TOML only.
 
 OpenPBR Shader Playground Copyright 2024 Adobe. All rights reserved.
 
