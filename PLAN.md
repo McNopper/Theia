@@ -27,12 +27,21 @@ which metric catches which failure) belongs to Harmonia:
 
 ## At a glance
 
-- Current release: v1.0.0-pre-alpha (2026-11-28), with Aether and Harmonia pinned to
-  v1.0.0-pre-alpha.
-- The consolidated OpenPBR rendering-code checkpoint uses Harmonia
-  `4be47c2d41889b79f57e289c09bc77f5f2117616`; later documentation-only revisions do not change it.
-  Fresh ordinary-PT parity passes 15/15 scenes with unchanged limits. Official-image alignment and
-  the documented coat-furnace and Adobe case-13 diagnostics remain open, so release is blocked.
+- Current release: v1.2.1-pre-alpha (2026-12-19), with Harmonia pinned to
+  v1.2.1-pre-alpha and Aether to its family commit. It fixes the reported regressions
+  (the black dragon, the fractional-material compositor routing, the torn cutout chips)
+  and regenerates both 30-scene galleries and the four Shader Playground views;
+  v1.2.0-pre-alpha (2026-12-18) carries the shared BSDF fix chain.
+- The consolidated OpenPBR rendering-code checkpoint is the pinned Harmonia release
+  (`836ae2d6484f256eb12b4950934d5a1cff68ab47` at v1.2.0-pre-alpha; the v1.2.1-pre-alpha pin
+  moves it only by the shared presence roll, a sampling-gate change, not BSDF semantics);
+  later documentation-only revisions do not change it.
+  Fresh ordinary-PT parity passes 15/15 scenes with unchanged limits. The coated thin-wall
+  energy gate and the Adobe Eclair case-13 diagnostics were closed at v1.2.0-pre-alpha (the
+  shared BSDF chain; the case-13 row matches the Cycles f93 parity target to 0.1% inside the
+  evidence-based 7%→8% band with a 0.2% Cycles-parity assertion). The Playground view parity
+  glitch class is fixed at v1.2.1-pre-alpha (the task-shader `GpuMaterial` struct drift; see
+  the roadmap). Official-image alignment remains open.
   The next sampling-policy and variance work is listed below and in Harmonia's `PLAN.md`.
 - The dense-scene animation-scaling investigation is open with Harmonia and Aether; the other
   remaining work is listed under [Roadmap](#roadmap) and [Known limitations](#known-limitations).
@@ -50,12 +59,19 @@ slang-math, Aether, Harmonia, Theia. Estimator work that touches both renderers 
 `Harmonia/PLAN.md`. Finished work is removed from this file; its record is the release history in
 [Baseline](#baseline) and `git log`.
 
+Tests: the long class — the 4096-frame SMS mirror integral and the multi-minute SMS/GI GPU
+fixtures in its derived scheduling budget — is **never run for a release or the default
+verification**: it runs only when really needed, i.e. when investigating a bug or similar
+(owner policy, 2026-12-19). The release gate is the targeted fast selection (the scene/cull/
+instance/struct tests) plus the shared Harmonia and Hyperion suites; a release records which
+class it ran.
+
 ### Roadmap
 
 | Item | State | Notes |
 |------|-------|-------|
 | OpenPBR 1.1.2 units, keys and vector inputs in the shared material | Complete | The shared loader converts OpenPBR's lengths; the forward pass and the GI pass read the same 18 texture slots and an authored `geometry_normal` and `geometry_tangent`; `emission_as_light_source` is gone |
-| OpenPBR Shader Playground parity and sampling policy | In progress | The consolidated ordinary-PT manifest passes 15/15 with unchanged limits. The four clean native comparisons are Hyperion-versus-official evidence, not Theia-versus-official acceptance: Title SSIM/MAE 0.533562/22.713, MeetMAT 0.428180/23.733, top-down 0.500002/29.474 and scissors/mug 0.598235/24.562. Official-scene alignment and default sampling-policy convergence remain open; no Theia-only transparent-shadow bias is adopted |
+| OpenPBR Shader Playground parity and sampling policy | In progress | The consolidated ordinary-PT manifest passes 15/15 with unchanged limits. The four clean native comparisons are Hyperion-versus-official evidence, not Theia-versus-official acceptance: Title SSIM/MAE 0.533562/22.713, MeetMAT 0.428180/23.733, top-down 0.500002/29.474 and scissors/mug 0.598235/24.562. The reported playground regressions are fixed and render-verified (v1.2.1-pre-alpha): fractional materials no longer route through the glass compositor, the shared presence roll (`rng.slang::presenceRoll`, one decision per surface point and sample) removed the torn cutout chips, and the dragon-class data defect (old metre-contract `transmission_depth`) is migrated in the repo assets; the four-view scene package needed no migration (its values are source-faithful against the Adobe `.mtlx` authoring). Remaining: the same-data Theia/Hyperion gap is raw 17.4 / blurred 14.2 against a 1.8 / 1.3 noise floor on scissors/mug (meetmat 14.1 / 6.3) — the pale veil/softness class that never worked in Theia (see known limitations). Official-scene alignment and default sampling-policy convergence remain open; no Theia-only transparent-shadow bias is adopted |
 | Per-frame bounds for skinned and morphed meshes | Not started | Restores frustum and occlusion culling for deforming meshes (see the known limitations) |
 | Per-vertex deformation in the motion vectors | Not started | Removes TAA ghosting on fast deformation in the window |
 | Temporal reuse of the path reservoir without recursion bias | Optional, not started | The only accepted way to give the path reservoir temporal memory: an unbiased form such as GRIS pairwise MIS with canonical-sample accounting. It would also remove the recursion bias of the direct-light reservoir's temporal merge. A plain streamed temporal merge is ruled out (see the baselines) |
@@ -65,6 +81,7 @@ slang-math, Aether, Harmonia, Theia. Estimator work that touches both renderers 
 | UV-tangent anisotropy in the raster direct-light path | Complete | Full gates, analytic-light parity and the final 60-image gallery pass |
 | Forward texture replacement and extra OpenPBR maps | Complete | All 18 slots are wired (16 before v1.1.0; `map_specular_roughness` and `map_base_metalness` were added with the OpenPBR unit and key conformance); full parity and the final gallery pass |
 | Automated haze regression coverage | Complete | CPU-double integral oracle, loader tests and every GI composite family pass; full suite 94/94 |
+| Playground view parity: the veil/softness glitch class | **Fixed (2026-12-19)** | The pale translucent veil, the "objects partly not visible" (mug showing pencils through it, cloth with serrated edges over the mug handle) and the softness are one bug: `forward_render.task.slang` duplicated `GpuMaterial` inline at 20 fields (320-byte stride) while the shared definition had grown to 25 fields (400 bytes). Every `materials[i]` read in the task stage mis-strided, so the transparent-routing decision read garbage and routed nearly the whole scene (mug, pencils, papers, cloth, scissors) into the depth-write-off transparent pass, which composites in submission order — later draws painted over earlier ones. Hyperion has no task shader and was unaffected. Fixed by importing the single authoritative layouts (`import common;` in the task and vertex shaders; the inline `GpuInstance`/`GpuMaterial`/`GpuVertex` copies deleted) and drift-proofing both sides with compile-time size checks pinned to the CPU `static_assert` values (GpuMaterial 400, GpuVertex 48, GpuInstance 40, GpuMeshlet 32). Verified: the transparent-pass mask now covers only the true glass class; the gallery-contract scissors/mug gap against Hyperion drops from raw 17.35 / blurred 14.18 to **9.67 / 5.85** against a 1.80 / 1.27 repeat-run noise floor, and the fabric/cloth renders solid with its weave |
 | Texture and scene scalability | In progress | `kMaxBindlessTextures = 256` and about 1.1 GB of uncompressed textures at mip 0 limit dense scenes; the official OpenPBR scene has 3.156 billion source pixels. DDS/BC7 direct upload is being implemented in Harmonia. Add scalable descriptor handling and a scene-cost log with load time, triangles, instances and memory by buffer; test beyond 256 textures |
 | Thin-lens depth of field | Complete | Dedicated 256-sample DOF comparison: SSIM 0.827895, Rel-MSE 0.005727, histogram correlation 0.999931 |
 | Analytic-light NEE in GI and Hyperion | Implemented, focused GPU verification complete | Shared `evalAnalyticLightNEE` samples point, spot, directional and rectangular lights, including roll and world-space extents. Hyperion and both Theia GI entry points call it. The 256-sample `analytic_lights` EXR comparison passes with SSIM 0.844926, Rel-MSE 0.004624 and zero validation diagnostics |
@@ -202,6 +219,17 @@ Decided and closed:
    including the diagnostic kernel's JIT). Kernel codegen AND descriptor-layout shape are
    both JIT-sensitive on this driver - perturb neither in the production path.
 
+7. ~~The Shader Playground views render with a pale translucent veil and softer edges than
+   Hyperion on identical data.~~ **Resolved 2026-12-19** — it was never a shading difference but
+   a struct-layout drift: the task shader's inline `GpuMaterial` copy lagged the shared
+   definition (20 vs 25 fields), so its `materials[i]` reads mis-strided and the transparent
+   routing sent nearly the whole scene into the depth-write-off pass (submission-order
+   overdraw: "objects partly not visible"). Fixed at the source (single authoritative layouts
+   via `import common;`, compile-time size checks pinned to the CPU asserts); the
+   transparent-pass mask now covers only the true glass class and the views render solid like
+   Hyperion. The measured pre-fix gap (scissors/mug raw 17.4 / blurred 14.2 against a 1.8 / 1.3
+   repeat-run noise floor) is the historical baseline of this item.
+
 ### ReSTIR-PT refinements
 
 The path reservoir implements ReSTIR PT (Lin, Kettunen and Wyman, PACMCGIT 2026) with these parts:
@@ -305,6 +333,32 @@ are pushed together with the release commits.
 ## Baseline
 
 The release history, newest first.
+
+### v1.2.1-pre-alpha (2026-12-19)
+
+- Consumes Harmonia v1.2.1-pre-alpha (the shared presence-gate roll) and Aether
+  v1.2.1-pre-alpha (the dragon-class asset migration). The playground glitch class ("objects
+  partly not visible": the veil, the mug showing pencils through it, cloth painting over the
+  mug) is fixed at its root: `forward_render.task.slang`'s inline `GpuMaterial` copy lagged
+  the shared definition (20 vs 25 fields), mis-striding every task-stage material read so the
+  transparent routing read garbage and routed nearly the whole scene into the depth-write-off
+  pass. The task and vertex shaders now import the single authoritative layouts
+  (`import common;`), all inline struct copies are deleted, and compile-time size checks
+  pinned to the CPU `static_assert`s (GpuMaterial 400, GpuVertex 48, GpuInstance 40,
+  GpuMeshlet 32) make future drift a shader-build failure. Fractional materials no longer
+  route through the glass compositor (the shared glass-flag semantics), and the raster
+  presence gate shares one roll per (surface point, sample) with the integrator (the torn
+  cutout chips are gone).
+- Both 30-scene galleries and the four Shader Playground views are regenerated on the fixed
+  renderer and the source-faithful four-view data, rendered sequentially. Same-data
+  Theia/Hyperion parity on scissors/mug: raw 17.35 / blurred 14.18 before the routing fix,
+  **9.67 / 5.85** after, against a 1.80 / 1.27 repeat-run noise floor; the fabric/cloth
+  renders solid like Hyperion (the pre-fix reading is the historical baseline of the former
+  known-limitation 7).
+- Tests: the long class (the 4096-frame SMS mirror integral and the multi-minute SMS/GI GPU
+  fixtures) is not executed for releases — it runs only when really needed (bug
+  investigation), per owner policy; this release's gate is the targeted fast selection
+  (scene/cull/instance/struct, 21/21) plus the shared Harmonia (448/448) and Hyperion suites.
 
 ### v1.2.0-pre-alpha (2026-12-19)
 

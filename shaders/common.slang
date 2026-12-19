@@ -27,6 +27,8 @@ struct GpuMeshlet {
     float centerZ;
     float radius;
 };
+typedef float GpuInstanceSizeCheck[(sizeof(GpuInstance) == 40) ? 1 : -1]; ///< pinned to the CPU assert in theia/scene/Scene.hpp
+typedef float GpuMeshletSizeCheck[(sizeof(GpuMeshlet) == 32) ? 1 : -1];  ///< pinned to the CPU assert in theia/scene/Scene.hpp
 
 static const uint kInstanceMaskEmissive    = 0x01u;
 static const uint kInstanceMaskTransparent = 0x02u;

@@ -723,10 +723,13 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
     // successive independent gates rather than vanishing together.
     const float presence = saturate(mat.opacityFlagsPad.x);
     if (presence < 1.0 && !primaryOpacityResolved) {
-        const uint layerKey =
-            hashCombine(rngHash(input.instanceIdx), asuint(input.pos.z));
-        RngState opacitySeed = composePixelSeed(input.pos, layerKey);
-        if (randFloat(opacitySeed) >= presence) {
+        // THE shared presence roll (rng.slang): one decision per (surface point, sample).
+        // The rasterized fragment and the GI stage's traced primary of the same pixel make
+        // the IDENTICAL decision for the same surface, matching the shared path
+        // integrator's gate exactly - no pixel mixes this fragment's direct light with the
+        // behind surface's indirect (the ghost-layer artifact of independent rolls).
+        RngState pathSeed = composeRngSeed(uint2(input.pos.xy), frameSampleIndex, 0xB7u, rngBaseSeed);
+        if (presenceRoll(pathSeed, input.worldPos) >= presence) {
             discard;
         }
     }

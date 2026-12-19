@@ -726,8 +726,19 @@ std::uint32_t Scene::instanceMask(std::size_t instanceIndex) const {
     if (!isEmissive && matIdx < m_materials.size()) {
         const auto gpuMat = m_materials[matIdx].gpu();
         const float opacity = sm::saturate(gpuMat.opacityFlagsPad.x);
-        const float transmissionWeight = std::max(gpuMat.transmissionColorWeight.w, 0.0f);
-        isTransparent = (opacity < 0.9999f) || (transmissionWeight > 0.0f);
+        // Only the full-dielectric glass case belongs to the transparent compositor
+        // (smooth-dielectric delta refraction, TIR, Beer-Lambert, stacked glass). The
+        // shared model carries that exact condition as its glass flag
+        // (MaterialLibrary.cpp: transmission_weight >= 1 && base_metalness <= 0);
+        // a FRACTIONAL transmission is a layered substrate mixture and resolves on the
+        // ordinary path through the shared path integrator, exactly like Hyperion's
+        // ground truth. The 2026-12-19 gallery regression (AOV_NOOK_LOCALIZATION
+        // section 21) was this test reading transmissionWeight > 0: every thin-walled
+        // fractional sheet (meetMAT 0.05, tape 0.737, pacifierRubber 0.5) entered the
+        // glass compositor and rendered as ghost garbage. Textured opacity (the
+        // presence gate) is stochastic-coverage, not transparency, and stays on the
+        // ordinary path in both passes.
+        isTransparent = (opacity < 0.9999f) || (gpuMat.opacityFlagsPad.y == 2.0f);
     }
     return isEmissive ? 0x01u : (isTransparent ? 0x02u : 0x04u);
 }

@@ -1,3 +1,45 @@
+# Theia v1.2.1-pre-alpha (2026-12-19) — prerelease
+
+Consumes **Harmonia v1.2.1-pre-alpha + Aether v1.2.1-pre-alpha**. It fixes the reported
+rendering regressions; it is a prerelease.
+
+## Changes
+
+- The playground "objects partly not visible" glitch class (the pale veil, the mug showing
+  pencils through it, cloth with serrated edges painting over the mug) is fixed at its root:
+  `forward_render.task.slang` duplicated `GpuMaterial` inline at 20 fields (320-byte stride)
+  while the shared definition had grown to 25 fields (400 bytes), so every `materials[i]`
+  read in the task stage mis-strided and the transparent-routing decision read garbage —
+  nearly the whole scene was routed into the depth-write-off transparent pass, which
+  composites in submission order. The task and vertex shaders now import the single
+  authoritative layouts (`import common;` → `gpu_types.slang`) and all inline struct copies
+  are deleted. Drift-proofing: compile-time size checks on the shader side pinned to the CPU
+  `static_assert` values (`GpuMaterial` 400, `GpuVertex` 48, `GpuInstance` 40, `GpuMeshlet`
+  32) — a future layout change now fails the shader build instead of silently mis-routing.
+- Fractional materials no longer route through the glass compositor: the instance mask uses
+  the shared glass-flag semantics (`opacityFlagsPad.y == 2` ⇔ full transmission and metalless)
+  plus the scalar cutout, so fractional substrate mixtures resolve on the ordinary path
+  through the shared integrator (the figure, scissors, blade and handle render solid again).
+- The raster presence gate and the shared integrator gate make ONE decision per (surface
+  point, sample) — `rng.slang::presenceRoll` of Harmonia v1.2.1-pre-alpha — so a cutout
+  decision is the same for the camera and every traced ray and the torn cutout chips are gone.
+- Both 30-scene galleries and the four Shader Playground views are regenerated on the fixed
+  renderer and the source-faithful four-view data (rendered sequentially).
+
+## Verification
+
+- The reported artifacts are gone from the playground views (the torn chips, the fractional
+  glass routing, the veil/"objects partly not visible"); the dragon-class data defect is
+  migrated in Aether v1.2.1-pre-alpha. The routing fix is proven by the transparent-pass mask:
+  after the fix it covers only the true glass class (the bottle) where it previously covered
+  nearly the whole scene, and the mug, scissors, papers and cloth render solid like Hyperion.
+- Test suites: the targeted fast selection is run for this release — the scene/cull/instance/
+  struct tests (21/21 passed) — alongside the shared Harmonia (448/448) and Hyperion suites.
+  The long class (the 4096-frame SMS mirror integral and the multi-minute SMS/GI GPU fixtures)
+  is **not executed for releases** — it runs only when really needed, e.g. for bug
+  investigation (owner policy 2026-12-19).
+- The architecture gate and the clang-tidy/dead-code gates are clean.
+
 # Theia v1.2.0-pre-alpha (2026-12-19) — prerelease
 
 Consumes the shared OpenPBR BSDF fix set of **Harmonia v1.2.0-pre-alpha** (the Aether pin

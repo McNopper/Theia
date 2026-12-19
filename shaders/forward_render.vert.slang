@@ -5,16 +5,7 @@ cbuffer PushConstants : register(b0) {
     float _pad1;
 };
 
-// Vertex data from buffer
-struct GpuVertex {
-    float3 position;
-    float tangentX;
-    float3 normal;
-    float tangentY;
-    float2 uv;
-    float tangentZ;
-    float bitangentSign;
-};
+import common; // GpuVertex: the single authoritative layout (gpu_types.slang)
 
 [[vk::binding(0, 0)]] StructuredBuffer<GpuVertex> vertices;
 

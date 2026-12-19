@@ -1,5 +1,9 @@
 // Task (amplification) shader — one workgroup per scene instance.
 // Emits one mesh workgroup per meshlet in the instance (no culling).
+import common; // GpuInstance (Theia/common.slang) + GpuMaterial (gpu_types.slang): the single
+               // authoritative layouts. A duplicated copy here once lagged the shared GpuMaterial
+               // (20 vs 25 fields), so materials[i] mis-strided and the transparent routing read
+               // garbage — nearly every instance was routed into the no-depth-write pass.
 
 [[vk::push_constant]]
 cbuffer ForwardPC {
@@ -24,42 +28,6 @@ cbuffer ForwardPC {
     float4   sunDirection;
     float4   shadowParams;
     float4   presentationParams;
-};
-
-struct GpuInstance {
-    uint  meshIndex;
-    uint  materialIndex;
-    uint  vertexOffset;
-    uint  indexOffset;
-    uint  indexCount;
-    uint  meshletOffset;
-    uint  meshletCount;
-    uint  geometryKind;
-    float sphereRadius;
-    uint  flags;
-};
-
-struct GpuMaterial {
-    float4 baseColorWeight;
-    float4 baseMetalnessDiffRough;
-    float4 specularColorWeight;
-    float4 specularRoughAnisoIor;
-    float4 transmissionColorWeight;
-    float4 transmissionParams;
-    float4 transmissionScatter;
-    float4 subsurfaceColorWeight;
-    float4 subsurfaceRadiusScale;
-    uint4  textureIndices;
-    float4 thinFilmParams;
-    float4 coatColorWeight;
-    float4 coatRoughAnisoIorDark;
-    float4 fuzzColorWeight;
-    float4 fuzzRoughPad;
-    float4 emissionColorLum;
-    float4 opacityFlagsPad;
-    uint4  textureIndices2;
-    uint4  textureIndices3;
-    uint4  textureIndices4;
 };
 
 /// Payload: instance index + base offset into the global meshlet buffer.
@@ -90,7 +58,11 @@ void main(uint3 gid : SV_GroupID) {
     payload.instanceIdx       = instIdx;
     payload.meshletBaseOffset = inst.meshletOffset;
 
-    const bool isTransparent = (saturate(mat.opacityFlagsPad.x) < 0.9999) || (mat.transmissionColorWeight.w > 0.0);
+    // Mirror of Scene::instanceMask: only the full-dielectric glass flag (opacityFlagsPad.y,
+    // shared MaterialLibrary semantics: transmission_weight >= 1 && metalness <= 0) and a
+    // scalar opacity cutout belong to the transparent compositor. Fractional transmission is
+    // a layered substrate mixture and renders on the ordinary path (2026-12-19 regression).
+    const bool isTransparent = (saturate(mat.opacityFlagsPad.x) < 0.9999) || (mat.opacityFlagsPad.y == 2.0);
     const bool passAccepts = (presentationParams.y < 0.5) ? !isTransparent : isTransparent;
     // Emit 0 workgroups for non-triangle geometry or empty instances.
     const uint count = (inst.geometryKind == 0 && passAccepts) ? inst.meshletCount : 0u;
