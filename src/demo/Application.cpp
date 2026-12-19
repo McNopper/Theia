@@ -203,6 +203,7 @@ bool Application::onInitialize() {
             .smsEnabled = m_smsMode != SmsMode::Off,
             .smsPartitionResolution = m_smsPartitionResolution,
             .smsSpatialReuse = m_smsMode == SmsMode::Reuse,
+            .aov = config().aov,
         };
         switch (m_smsMode) {
         case SmsMode::Off:
@@ -693,6 +694,7 @@ void Application::onResize(VkExtent2D extent) noexcept {
             .smsEnabled = m_smsMode != SmsMode::Off,
             .smsPartitionResolution = m_smsPartitionResolution,
             .smsSpatialReuse = m_smsMode == SmsMode::Reuse,
+            .aov = config().aov,
         };
         if (!m_giPass.initialize(deviceContext(), giCfg, commandPool())) {
             harmonia::core::Logger::error("GiPass resize failed");

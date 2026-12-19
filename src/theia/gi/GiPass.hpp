@@ -4,6 +4,7 @@
 #include <volk/volk.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <slang-math/slang-math.hpp>
@@ -67,6 +68,19 @@ class GiPass {
         bool smsPriorEnabled = true;
         std::uint32_t smsTrialBudget = 32; ///< Per-dispatch budget, never a total reciprocal-trial cap.
         bool smsSpatialReuse = false; ///< Opt-in (--sms-mode reuse): qualified C1/C2/C3 + 2d.2 controls; default local.
+        /// Bounded completion for one logical SMS frame (fail closed, never grind). The
+        /// SMS handshake waits on GPU-written queue counters; a lost counter write (the
+        /// GI-kernel codegen cliff - Theia/PLAN.md known limitation 9) would otherwise hang
+        /// the frame forever. A frame that exceeds this deadline is FAILED with the queue
+        /// diagnostics dumped. Headroom: the heaviest measured frame is ~2 s (SMS fixtures,
+        /// >512 continuations); 60 s is ~30x that and hundreds of times a normal frame.
+        double smsFrameDeadlineSeconds = 60.0;
+        /// LIGHT_PATH_AOV_DESIGN.md (Theia): create the diagnostic AOV second dispatch
+        /// (`gi.comp.aovMain.spv`), allocate the bucket buffer and dispatch it each frame.
+        /// The buckets decompose the shared walk into the Cycles-compatible split the
+        /// capture writes to `<stem>_aov.exr`. Zero production cost when off: no buffer, no
+        /// pipeline, no dispatch; the production GI kernel's compile inputs are untouched.
+        bool aov = false;
     };
 
     /// Per-frame scene + camera state consumed by record(). The scene bindings
@@ -219,6 +233,15 @@ class GiPass {
     [[nodiscard]] std::expected<bool, VkResult> frameReady() const noexcept;
     [[nodiscard]] VkResult recordContinuation(VkCommandBuffer cmd) noexcept;
 
+    /// LIGHT_PATH_AOV_DESIGN.md: read the accumulated AOV buckets into @p out
+    /// (w*h*8*3 floats, row-major pixel*8 + bucket, RGB) for the multilayer-EXR capture.
+    /// Empty when the pass was created without Config::aov.
+    void readAovBuckets(std::vector<float>& out) const;
+    /// The conservation flags (bucket 0's .w per pixel): 0 = the eight buckets summed to
+    /// the walk's radiance on every frame of that pixel. The test contract.
+    void readAovConservationFlags(std::vector<float>& out) const;
+    [[nodiscard]] bool hasAovBuffer() const noexcept { return m_aovBuf.isValid(); }
+
   private:
     friend struct GiPassRestirDiTemporalTestPeer;
     friend struct GiPassStorageTestPeer;
@@ -279,6 +302,10 @@ class GiPass {
   private:
     [[nodiscard]] bool createDescriptors();
     [[nodiscard]] bool createPipelineLayout();
+    /// LIGHT_PATH_AOV_DESIGN.md: the AOV second dispatch's resources, per-frame dispatch
+    /// and read-backs live in GiPassAov.cpp (TU split, no behavior change).
+    [[nodiscard]] bool createAovResources(const harmonia::DeviceContext& ctx);
+    void recordAov(VkCommandBuffer cmd, const GiPushConstants& pc, std::uint32_t gx, std::uint32_t gy);
     [[nodiscard]] bool createComputePipeline(const char* spv,
                                              const char* entry,
                                              const char* cacheName,
@@ -320,6 +347,17 @@ class GiPass {
     mutable bool m_smsDiagnosticsReported = false;
     mutable VkResult m_frameError = VK_SUCCESS;
     bool m_frameRecorded = false, m_smsFrameActive = false;
+    /// Bounded completion (Config::smsFrameDeadlineSeconds): the logical frame's start
+    /// stamp; frameReady()/recordContinuation() fail the frame once it is exceeded.
+    std::chrono::steady_clock::time_point m_frameStart{};
+
+    [[nodiscard]] bool smsFrameExpired() const noexcept {
+        if (m_cfg.smsFrameDeadlineSeconds <= 0.0 || !m_frameRecorded) {
+            return false;
+        }
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - m_frameStart).count() >
+               m_cfg.smsFrameDeadlineSeconds;
+    }
 
     bool m_hdrFirstUse = true;
     const Scene* m_boundScene = nullptr;
@@ -352,6 +390,16 @@ class GiPass {
     /// GI-NRC: world-space radiance-cache table (binding 31, 2 MiB, persistent
     /// across frames — zero-filled once with the reservoir one-time clear).
     harmonia::core::Buffer m_radCacheBuf{};
+    /// LIGHT_PATH_AOV_DESIGN.md: the walk's AOV buckets (w*h*8*4 floats, GPU_TO_CPU,
+    /// zero-filled at creation and accumulated across frames like the beauty) and the
+    /// diagnostic second dispatch's own resources (set-1 descriptor buffer + two-set
+    /// pipeline layout: the production set-0 layout stays at its proven 36 bindings).
+    /// Created only with Config::aov.
+    harmonia::core::Buffer m_aovBuf{};
+    harmonia::core::UniquePipeline m_aovPipeline;
+    harmonia::core::UniqueDescriptorSetLayout m_aovSetLayout;
+    harmonia::core::DescriptorBufferWriter m_aovDescWriter{};
+    harmonia::core::UniquePipelineLayout m_aovPipelineLayout;
     /// GI-CG: the former Gaussian pairing maps (binding 22) were removed 2026-11-15 —
     /// the CGNS compatibility score supersedes their neighbor-selection role.
 

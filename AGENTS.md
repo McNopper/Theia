@@ -121,9 +121,9 @@ Each of these has cost a debugging cycle.
 - New compute shader entry points must be added to `THEIA_ENTRY_SHADERS` in `CMakeLists.txt`, and
   new non-entry Slang modules to `COMPILE_SLANG_EXTRA_DEPENDS` there. Otherwise the SPIR-V is missing
   or stale and the shader fails to load at runtime.
-- Continuous integration compiles `gi.comp.slang` without Slang's optimizer (`THEIA_CI_GI_KERNEL_UNOPTIMIZED`, set
-  by the workflow): its `-O2` compile needs 24 GiB of memory. Every build that runs keeps `-O2` - with the
-  unoptimized kernel one GI fixture never finishes. CI proves that the sources build; it runs no test.
+- Continuous integration compiles every entry of `THEIA_ENTRY_SHADERS` at `-O2`, the GI kernel
+  included: Slang 2026.23.1 compiles its `main` in 4.6 GiB (Slang 2026.17 needed 23.8 GiB, which
+  forced a -O0 CI kernel; that switch is gone with the toolchain).
 - The mesh draw is one device-generated sequence on purpose. `SV_DrawIndex` counts within a
   sequence, not across sequences, so one sequence per instance would make every sequence read
   entry 0 of the compact list. The task shader selects the instance by workgroup id.

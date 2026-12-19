@@ -675,9 +675,9 @@ manual dispatch:
   need a GPU. They check out the sibling repositories at their `main` heads through
   `FETCHCONTENT_SOURCE_DIR_*` (for the development branches dev/gi-sms-restir and
   wip/gi-sms-spatial-reuse, Harmonia at the branch of the same name), and fetch Aether without its
-  LFS assets. They compile the GI kernel without Slang's optimizer
-  (`THEIA_CI_GI_KERNEL_UNOPTIMIZED`), because its `-O2` compile needs 24 GiB; every other build
-  keeps `-O2`.
+  LFS assets. Every shader compiles at `-O2`, the GI kernel included: Slang 2026.23.1 compiles its
+  `main` entry in 4.6 GiB (Slang 2026.17 needed 23.8 GiB, which forced a -O0 CI kernel; the switch
+  is gone with the SDK 1.4.370.0 toolchain).
 
 A local Windows build does not prove a Linux build or a passing CI run; build and lint locally
 before pushing.

@@ -87,6 +87,18 @@ Decided and closed:
   `std`.
 - Node hierarchies: compounding of transforms is resolved in Aether, and Theia consumes the flat
   instance list.
+- The GI kernel's compile cost and its CI switch: Slang 2026.23.1 (SDK 1.4.370.0, measured
+  2026-12-17) compiles the `main` entry of `gi.comp.slang` at -O2 in 196 s and 4.6 GiB, so continuous
+  integration compiles the real kernel again and `THEIA_CI_GI_KERNEL_UNOPTIMIZED` is removed. Slang
+  2026.17 (SDK 1.4.363.1) needed 431 s and 23.8 GiB for the same compile - the windows and ubuntu jobs
+  stopped with `error[E99998]` (run 47701951403), which forced the -O0 CI kernel from 2026-12-07. The
+  measurements stand: at the last green state (2026-11-30) the compile took 98 s and 8.1 GiB; measured
+  by removing pieces with Slang 2026.17, the bare loop 8.6 GiB, one estimator copy 16.5 GiB, the walk
+  with its second copy 23.8 GiB. No module below -O2 is a substitute: at Slang's default level the
+  kernel compiled in 28 s and 1.5 GiB and rendered three scenes identically (mean difference 0.000),
+  but `SmsGiSdsFrameFixture.SpecularCameraPrefixMatchesIndependentVirtualEmitterEnergy` never finished
+  on it, the same hang the -O0 kernel showed (observed with Slang 2026.17; one core spinning, the GPU
+  idle; the fixture passes with -O2).
 
 ### Known limitations
 
@@ -135,19 +147,60 @@ Decided and closed:
    ORM, opacity, weight, colour and emission maps and the two per-input maps, and honours an authored
    `geometry_normal` and `geometry_tangent`. The coat normal, tangent and coat tangent maps and the authored
    coat vectors are applied by the GI pass and by Hyperion only; no scene in the repositories authors them.
-9. The GI kernel needs 24 GiB to compile at -O2, more than a continuous-integration runner has. The `main` entry of
-   `gi.comp.slang` needs 431 s and 23.8 GiB with the SDK's Slang (measured on the reference machine, SDK 1.4.363.1);
-   the windows and ubuntu jobs stopped with `error[E99998]` (run 47701951403). Since 2026-12-07 continuous integration
-   compiles it without optimization (`THEIA_CI_GI_KERNEL_UNOPTIMIZED`): it proves that the sources build, and the local
-   build proves on every run that the kernel compiles at -O2. At the last green state (2026-11-30) the same compile
-   took 98 s and 8.1 GiB. At -O2 Slang inlines the estimator at each of its two call sites, the path loop and the walk
-   exit. Measured by removing pieces: the bare loop 8.6 GiB, with one estimator copy 16.5 GiB, with the walk and its
-   second copy 23.8 GiB - so neither a single copy nor the loop alone fits a 16 GB runner. The optimizer level is not
-   the fix: at Slang's default level the kernel compiles in 28 s and 1.5 GiB and renders three scenes with the same
-   per-frame time and the same image (mean difference 0.000), but `SmsGiSdsFrameFixture.SpecularCameraPrefixMatches
-   IndependentVirtualEmitterEnergy` never finishes with that module (one core spinning, the GPU idle; it passes with
-   -O2). Next action: a compile-cost work item on this kernel - one estimator copy, and the cost of the loop and of one
-   copy - then re-measure against these numbers and drop the CI switch.
+9. The light-path AOV's Theia output is blocked on a **proven driver-JIT hang at pipeline
+   creation** (measured 2026-12-17/18, clean-room). Established mechanism: compiling
+   `gi.comp.slang` with the `GiPC` cbuffer field `restirPtEnabled` merely RENAMED to
+   `aovEnabled` - a change with zero semantic content (SPIR-V proves member 21 is never
+   loaded) - yields a byte-different module (6,563,324 vs 6,563,320 bytes at -O2), and
+   `vkCreateComputePipelines` on that module NEVER RETURNS: one CPU core spins inside the
+   NVIDIA driver's JIT (32.0.16.2147), the GPU stays idle, and the validation layer reports
+   nothing. The unrenamed module compiles in seconds. The documented `-O0`/default-level
+   hangs of this kernel (history above) are the same hang class. Every AOV construct was
+   individually exonerated by clean-room bisection - the cliff, not the feature, is the
+   defect: the megakernel's codegen is metastable under semantically-neutral perturbation,
+   and the driver JIT hangs on the wrong variant. **Hardening landed (2026-12-18, all
+   fail-closed)**: (a) `core/OneShot.hpp` - every timeline wait is bounded
+   (`kCompletionWaitTimeoutNs`, 60 s) and `CommandPool::endOneShot` returns VK_TIMEOUT
+   without quiescing on expiry; (b) `core/PipelineBinaryCache` - pipeline creation runs on
+   ONE persistent creation worker (the driver's JIT misbehaves when successive creations
+   arrive on fresh threads - measured 2026-12-18) with the creation bound at
+   `kCreationWaitTimeoutNs` (600 s: creations legitimately degrade 42 ms -> 2380 ms ->
+   minutes when the same pipeline is rebuilt in one process, and the bound must clear
+   that) plus a poison latch that fails every later creation fast; (c) `GiPass` -
+   `Config::smsFrameDeadlineSeconds` bounds the logical SMS frame. Acceptance: the cliff
+   variant of the kernel now FAILS in 64 s with `'theia.gi' creation exceeded 60 s - a
+   driver JIT hang on this SPIR-V ... failing closed` where it previously hung forever;
+   `VulkanFixture.StuckOneShotSubmissionTimesOutInsteadOfHanging` (102 ms) pins the wait
+   contract. Lessons that invalidated earlier probes and must govern future kernel work:
+   delete all `.spv` outputs before every bisect build, never filter a compile pipeline with
+   `Select-Object -First` (it kills the process mid-run), and detect `[ PASSED ]`
+   explicitly - a fast exit is not a pass. Next actions: (a) file the driver/Slang report -
+   the two name-variant compiles of `gi.comp.slang` plus `vkCreateComputePipelines` hanging
+   on the second are the reproduction; (b) land the AOV via the second-dispatch design that
+   leaves the production megakernel's compile inputs untouched. The AOV feature itself is
+   written and preserved as `work/toolchain_2026-12-17/aov_theia_feature_wip.patch`.
+   **Update 2026-12-18 - the cliff's true nature is slow JIT, not deadlock, and the AOV
+   landed around it.** With the 600 s creation bound the rename variant of the kernel
+   COMPILES (301 s) and its fixture PASSES - the earlier "hangs" were quasi-unbounded
+   driver JIT times (minutes to hours; the 60 s era mislabeled them as deadlocks). The
+   hardening stands as safety. The light-path AOV's Theia output landed via the
+   second-dispatch design: `shaders/gi_aov.comp.slang` is compiled TOGETHER WITH
+   `gi.comp.slang` into its own `gi.comp.aovMain.spv` and dispatched only under
+   `Config::aov`, while the production kernel's compile inputs stay byte-untouched
+   (`gi.comp.slang` git-clean). The walk decomposes the shared estimator with a
+   conservation self-check in the buckets' spare .w channel;
+   `SmsAovFrameFixture.BucketsConserveTheWalkAndCarryItsEnergy` gates it (conservation
+   flags zero on every pixel, buckets populated; the diagnostic kernel's first pipeline
+   JIT measured at ~300 s).
+   **Update 2026-12-18 (2) - the layout is part of the cliff.** Growing the shared
+   descriptor-set layout from 36 to 37 bindings (for a bucket binding) flipped the
+   driver's pipeline JIT into a ~90 s-per-pipeline regime for EVERY GiPass pipeline
+   (GiTlas fixtures 1 s -> 280 s; the suite aborted on timeouts). The AOV buckets moved
+   to their own descriptor set (set 1: `[[vk::binding(0, 1)]]`, a two-set pipeline layout
+   for the diagnostic dispatch), the production set-0 layout is back at its proven 36
+   bindings, and both regimes are restored (GiTlas 0.48 s; the AOV contract test 8.2 s
+   including the diagnostic kernel's JIT). Kernel codegen AND descriptor-layout shape are
+   both JIT-sensitive on this driver - perturb neither in the production path.
 
 ### ReSTIR-PT refinements
 
@@ -252,6 +305,21 @@ are pushed together with the release commits.
 ## Baseline
 
 The release history, newest first.
+
+### v1.2.0-pre-alpha (2026-12-19)
+
+- Consumes Harmonia v1.2.0-pre-alpha: the shared BSDF fix set (the Kulla-Conty thin-glass
+  transmission-alpha remap and 1/E energy scale, the initial-reflection-only ladder tint, the
+  closure-color Kulla-Conty key, the limit-corrected directional albedo, the evaluated-lobe
+  coat estimate). The light-path AOV is an opt-in second dispatch (set-1 layout;
+  `gi.comp.slang` and the 36-binding production descriptor layout untouched).
+- The bindless-capacity regression guard is wired into the module tests (4/4), and the
+  module-test scheduling budget is derived from the test workloads (3600 s: the 4096-frame
+  SMS mirror integral measures 3171 s and passes; ctest's 1500 s default was below the
+  family's runtime).
+- 115/116 tests in the full run (the SMS mirror integral exceeded the default scheduling
+  budget and passes standalone under its corrected budget). The README gallery is
+  regenerated: 30/30 at 1280x720 with 256 frames.
 
 ### v1.1.0-pre-alpha (2026-12-07)
 

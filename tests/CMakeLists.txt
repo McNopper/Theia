@@ -28,6 +28,7 @@ set(THEIA_MODULE_TEST_SOURCES
     module/test_push_constants.cpp
     module/test_restir_di_temporal.cpp
     module/test_storage_layout.cpp
+    module/test_bindless_texture_bounds.cpp
 )
 
 add_executable(theia_module_tests ${THEIA_MODULE_TEST_SOURCES})
@@ -67,4 +68,12 @@ target_include_directories(theia_module_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../src"
     "${harmonia_SOURCE_DIR}/tests"
 )
-gtest_discover_tests(theia_module_tests PROPERTIES RUN_SERIAL TRUE)
+# The module tests include multi-minute GPU radiometry integrals. The 512-frame
+# single-config SMS integrals measure ~1450 s (ctest default timeout 1500 s), and
+# SmsGiReuseFrameFixture.SpatialMirrorPreservesEnergyAndImprovesSameBudgetError runs
+# 4 seeds x 2 modes x 512 frames = 4096 frames with 8 GI re-inits - about twice the
+# single-config workload (~2900-3000 s measured scale). The default 1500 s budget is
+# therefore a scheduling bound below the family's legitimate runtime, not a test oracle:
+# the budget is set to 3600 s from the workload arithmetic (2x1449 s plus init margin).
+# Assertions and tolerances are unchanged.
+gtest_discover_tests(theia_module_tests PROPERTIES RUN_SERIAL TRUE TIMEOUT 3600)

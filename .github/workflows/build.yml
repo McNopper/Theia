@@ -54,6 +54,16 @@ jobs:
           # and trusted-local XML parsing (B314/B405); B101 assert = test style
           bandit -r tools/ -q --skip B101,B314,B404,B405,B603,B607
 
+      # §3 dependency-vulnerability gate (Harmonia/tools/check_vcpkg_advisories.py
+      # over this repo's vcpkg.json: the pinned dependency closure against the OSV
+      # vcpkg ecosystem, fail-closed with a query-path control probe).
+      - uses: actions/checkout@v4
+        with:
+          repository: McNopper/Harmonia
+          path: Harmonia
+      - name: vcpkg advisories (OSV)
+        run: python Harmonia/tools/check_vcpkg_advisories.py vcpkg.json
+
       - name: actionlint
         run: actionlint .github/workflows/build.yml
 
@@ -176,7 +186,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${ runner.temp }/vulkan-sdk
-          key: vulkan-sdk-windows-v1
+          # v2: a v1 cache holds SDK 1.4.363.1; the family builds on 1.4.370.0 (Slang 2026.23.1).
+          key: vulkan-sdk-windows-v2
 
       # Official LunarG zip - the chocolatey community feed proved unreliable
       # mid-CI ("Unable to find package vulkan-sdk", 3 retries all failed).
@@ -251,7 +262,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/vulkan-sdk
-          key: vulkan-sdk-linux-v1
+          # v2: a v1 cache holds SDK 1.4.363.1; the family builds on 1.4.370.0 (Slang 2026.23.1).
+          key: vulkan-sdk-linux-v2
 
       - name: Install Vulkan SDK (Linux)
         if: runner.os == 'Linux'
@@ -336,14 +348,12 @@ jobs:
           $tc = Join-Path $root 'scripts/buildsystems/vcpkg.cmake'
           if (-not (Test-Path $tc)) { throw "vcpkg toolchain not found at $tc" }
           $ws = ($PWD.Path -replace '\\', '/')
-          # The GI kernel is compiled without Slang's optimizer here: its -O2 compile needs 24 GiB (CMakeLists.txt).
           cmake -S Theia -B Theia/build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
             "-DCMAKE_TOOLCHAIN_FILE=$tc" `
             -DFETCHCONTENT_SOURCE_DIR_HARMONIA="$ws/Harmonia" `
             -DFETCHCONTENT_SOURCE_DIR_AETHER="$ws/Aether" `
-            -DFETCHCONTENT_SOURCE_DIR_SLANG_MATH="$ws/slang-math" `
-            -DTHEIA_CI_GI_KERNEL_UNOPTIMIZED=ON
+            -DFETCHCONTENT_SOURCE_DIR_SLANG_MATH="$ws/slang-math"
 
       - name: Configure (Linux)
         if: runner.os == 'Linux'
@@ -352,14 +362,12 @@ jobs:
           tc="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           [ -e "$tc" ] || { echo "vcpkg toolchain not found at $tc"; exit 1; }
           ws="$PWD"
-          # The GI kernel is compiled without Slang's optimizer here: its -O2 compile needs 24 GiB (CMakeLists.txt).
           cmake -S Theia -B Theia/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_TOOLCHAIN_FILE="$tc" \
             -DFETCHCONTENT_SOURCE_DIR_HARMONIA="$ws/Harmonia" \
             -DFETCHCONTENT_SOURCE_DIR_AETHER="$ws/Aether" \
-            -DFETCHCONTENT_SOURCE_DIR_SLANG_MATH="$ws/slang-math" \
-            -DTHEIA_CI_GI_KERNEL_UNOPTIMIZED=ON
+            -DFETCHCONTENT_SOURCE_DIR_SLANG_MATH="$ws/slang-math"
 
       - name: Build
         run: cmake --build Theia/build

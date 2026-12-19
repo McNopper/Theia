@@ -62,6 +62,8 @@ class SmsGiFrameFixture : public RtFixture {
     virtual std::uint32_t trialBudget() const noexcept { return 1; }
     virtual bool spatialReuse() const noexcept { return false; }
     virtual std::uint32_t surfaceBudget() const noexcept { return glassSlab() || specularPrefix() ? 4U : 3U; }
+    virtual double frameDeadlineSeconds() const noexcept { return 60.0; }
+    virtual bool aovWanted() const noexcept { return false; }
     sm::float3 cameraPosition() const { return glassSlab() ? sm::float3(2, .5F, 3) : sm::float3(2, 3, 6); }
     float fov() const { return glassSlab() ? 10.0F : 43.0F; }
     void SetUp() override {
@@ -170,7 +172,9 @@ class SmsGiFrameFixture : public RtFixture {
                                            .smsPartitionResolution = partitionResolution(),
                                            .smsPriorEnabled = pilotPrior(),
                                            .smsTrialBudget = trialBudget(),
-                                           .smsSpatialReuse = spatialReuse()};
+                                           .smsSpatialReuse = spatialReuse(),
+                                           .smsFrameDeadlineSeconds = frameDeadlineSeconds(),
+                                           .aov = aovWanted()};
         ASSERT_TRUE(gi.initialize(deviceCtx(), config, commandPool()));
     }
     void quad(std::array<sm::float3, 4> positions, sm::float3 n, std::uint32_t material, bool reverse) {
@@ -829,4 +833,78 @@ TEST_F(SmsGiFrameFixture, InitializationFailureCannotPublishInitializedOrReadySt
     ASSERT_FALSE(ready.has_value());
     EXPECT_EQ(ready.error(), VK_ERROR_INITIALIZATION_FAILED);
     EXPECT_EQ(gi.recordContinuation(VK_NULL_HANDLE), VK_ERROR_INITIALIZATION_FAILED);
+}
+
+// Bounded completion (GiPass::Config::smsFrameDeadlineSeconds): the SMS handshake waits
+// on GPU-written queue counters, and a lost counter write (the GI-kernel codegen cliff,
+// Theia/PLAN.md known limitation 9) would otherwise hang a logical frame forever. A tiny
+// deadline proves the fail-closed path: the frame must be FAILED at the first poll, and a
+// continuation must refuse to grind past the deadline.
+class SmsDeadlineFrameFixture : public SmsGiFrameFixture {
+  protected:
+    double frameDeadlineSeconds() const noexcept override { return 1.0e-9; }
+};
+
+TEST_F(SmsDeadlineFrameFixture, StalledFrameFailsClosedAtTheDeadline) {
+    auto cmd = commandPool().beginOneShot();
+    ASSERT_TRUE(cmd.has_value());
+    theia::GiPass::FrameParams params{};
+    params.scene = &scene;
+    params.envSampler = sampler;
+    params.view = view;
+    params.prevViewProj = viewProjection;
+    params.cameraPos = cameraPosition();
+    params.exposure = 1 / 1.2F;
+    params.maxDepth = surfaceBudget();
+    params.useA3Regularization = false;
+    params.adaptiveMaxSamples = 1;
+    params.useRestirDi = false;
+    params.useRestirPt = true;
+    params.fireflyClampEnabled = false;
+    params.materialLodEnabled = false;
+    params.radianceCacheEnabled = false;
+    gi.record(*cmd, params);
+    ASSERT_EQ(commandPool().endOneShot(*cmd), VK_SUCCESS);
+
+    const auto ready = gi.frameReady();
+    ASSERT_FALSE(ready.has_value()) << "a frame past its completion deadline must fail closed";
+    EXPECT_EQ(ready.error(), VK_ERROR_UNKNOWN);
+
+    auto next = commandPool().beginOneShot();
+    ASSERT_TRUE(next.has_value());
+    EXPECT_EQ(gi.recordContinuation(*next), VK_ERROR_UNKNOWN)
+        << "the continuation path must fail closed too, so no poll loop can grind past the deadline";
+    ASSERT_EQ(commandPool().endOneShot(*next), VK_SUCCESS);
+}
+
+// LIGHT_PATH_AOV_DESIGN.md (Theia): the second dispatch decomposes the shared walk into
+// the Cycles-compatible buckets. The contract: every pixel's conservation flag stays zero
+// (the eight buckets sum to the walk's radiance on every frame - the shared, unit-tested
+// parallel-decomposition invariant) and the buckets are actually populated.
+class SmsAovFrameFixture : public SmsGiFrameFixture {
+  protected:
+    bool aovWanted() const noexcept override { return true; }
+};
+
+TEST_F(SmsAovFrameFixture, BucketsConserveTheWalkAndCarryItsEnergy) {
+    std::uint64_t continuations = 0;
+    for (std::uint32_t index = 0; index < 8; ++index)
+        ASSERT_NO_FATAL_FAILURE(frame(index, 17U, continuations));
+
+    std::vector<float> flags;
+    gi.readAovConservationFlags(flags);
+    ASSERT_EQ(flags.size(), std::size_t{kExtent.width} * kExtent.height);
+    for (std::size_t p = 0; p < flags.size(); ++p) {
+        ASSERT_FLOAT_EQ(flags[p], 0.0F) << "conservation violated at pixel " << p
+                                        << ": the buckets must sum to the walk's radiance";
+    }
+
+    std::vector<float> buckets;
+    gi.readAovBuckets(buckets);
+    ASSERT_EQ(buckets.size(), std::size_t{kExtent.width} * kExtent.height * 24U);
+    double total = 0.0;
+    for (const float v : buckets) {
+        total += v;
+    }
+    EXPECT_GT(total, 0.0) << "the AOV walk must populate the buckets";
 }

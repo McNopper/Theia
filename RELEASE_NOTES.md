@@ -1,3 +1,39 @@
+# Theia v1.2.0-pre-alpha (2026-12-19) — prerelease
+
+Consumes the shared OpenPBR BSDF fix set of **Harmonia v1.2.0-pre-alpha** (the Aether pin
+stays at v1.1.0-pre-alpha; the pins move in the release commit). It is a prerelease.
+
+## Changes
+
+- Coated thin-wall directional energy is conservative and the smooth absorbing sheet uses
+  exact two-interface transport, both in shared Harmonia: the thin-glass Kulla-Conty
+  transmission-alpha remap with its 1/E energy scale, the initial-reflection-only ladder
+  tint, the closure-color Kulla-Conty key, the limit-corrected GGX directional albedo, and
+  the evaluated-lobe coat estimate.
+- The light-path AOV is available as an opt-in second dispatch (its own set-1 layout;
+  `gi.comp.slang` and the 36-binding production descriptor layout are byte-untouched).
+- The bindless-texture capacity regression guard (`test_bindless_texture_bounds.cpp`, the
+  Bistro device-fault guard that had never been compiled) is wired into the module tests and
+  passes 4 of 4.
+- The module-test scheduling budget is derived from the tests' workloads (3600 s): the
+  4096-frame SMS mirror integral measures 3171 s and passes; ctest's default 1500 s budget
+  was below the family's legitimate runtime (its 2048-frame siblings measure 1425-1449 s).
+  Assertions and tolerances are unchanged.
+- The README gallery is regenerated with the corrected renderer: 30 of 30 scenes at
+  1280x720 with 256 frames.
+
+## Verification
+
+- Test suites: 115 of 116 pass in the full run; the remaining test (the SMS mirror energy
+  integral) passes standalone in 3171 s under its workload-derived budget - it had exceeded
+  ctest's default scheduling budget in the full run, it did not fail an assertion.
+- Harmonia's shared-BSDF suite: 171 of 171 pass (one opt-in DN3M4 skip).
+- Two independent no-hacks audits of the full working tree find no hacks; the architecture
+  gate (all four repositories) and the dead-code gates are clean.
+- Gallery: 30 of 30 regenerated at 1280x720/256 frames.
+
+---
+
 # Theia v1.1.0-pre-alpha (2026-12-07) — prerelease
 
 Consumes **Harmonia v1.1.0-pre-alpha + Aether v1.1.0-pre-alpha**: OpenPBR Surface 1.1.2 in name,

@@ -100,6 +100,9 @@ class Application final : public harmonia::app::App,
     [[nodiscard]] VkResult recordContinuation(VkCommandBuffer cmd) noexcept override {
         return m_giPass.recordContinuation(cmd);
     }
+    /// LIGHT_PATH_AOV_DESIGN.md: the walk's AOV buckets for the shared multilayer-EXR
+    /// capture (AppOffscreen divides by the frame count and writes `<stem>_aov.exr`).
+    void aovBuckets(std::vector<float>& out) const noexcept override { m_giPass.readAovBuckets(out); }
 
   protected:
     // harmonia::app::App hooks

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <harmonia/core/Barrier.hpp>
 #include <harmonia/core/Logger.hpp>
 #include <harmonia/core/PipelineBinaryCache.hpp>
@@ -133,6 +134,10 @@ bool GiPass::initialize(const harmonia::DeviceContext& ctx,
     if (!createComputePipeline("gi.comp.combineMain.spv", "combineMain", "theia.gi.combine", m_combinePipeline)) {
         return false;
     }
+    if (!createAovResources(ctx)) {
+        return false;
+    }
+
     // Replay-compaction buffers (bindings 27-30; see GiPass.hpp). The compaction
     // is a pure restructuring of the replay path — these exist whenever the GI
     // pass runs and stay dormant (count = 0) when the path reservoir is off.
@@ -177,6 +182,11 @@ void GiPass::shutdown() {
     m_smsContext = {};
     m_smsPrefixes = {};
     m_smsPrior = {};
+    m_aovBuf = {};
+    m_aovPipeline = {};
+    m_aovDescWriter = {};
+    m_aovPipelineLayout = {};
+    m_aovSetLayout = {};
     m_frameRecorded = m_smsFrameActive = false;
     m_frameError = VK_SUCCESS;
     m_reservoirBuf[0] = {};
@@ -343,6 +353,7 @@ bool GiPass::createComputePipeline(const char* spv,
         harmonia::core::Logger::error("GiPass: cannot load shader: {}", spv);
         return false;
     }
+    harmonia::core::Logger::info("GiPass: creating compute pipeline {} (spv {})", cacheName, spv);
 
     const VkComputePipelineCreateInfo pipeInfo{
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -858,7 +869,9 @@ void GiPass::record(VkCommandBuffer cmd, const FrameParams& params, bool skipPre
             vkCmdCopyBuffer(cmd, m_smsHistoryReservoir.handle(), m_smsHistoryStaging.handle(), 1, &historyCopy);
         }
     }
+    recordAov(cmd, pc, gx, gy);
     m_frameRecorded = m_frameError == VK_SUCCESS;
+    m_frameStart = std::chrono::steady_clock::now(); // bounded completion: the frame's deadline starts here
 
     // A4: flip the reservoir ping-pong so this frame's "current" becomes next frame's "prev".
     m_reservoirPingPong = 1u - m_reservoirPingPong;

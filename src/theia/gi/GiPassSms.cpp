@@ -399,6 +399,18 @@ std::expected<bool, VkResult> GiPass::frameReady() const noexcept {
         reportSmsDiagnostics();
         return true;
     }
+    // Bounded completion (Config::smsFrameDeadlineSeconds): the handshake waits on
+    // GPU-written queue counters, and a lost counter write (the GI-kernel codegen cliff,
+    // Theia/PLAN.md known limitation 9) would otherwise hang the frame forever. Fail
+    // closed: dump the queue state and poison the frame instead of grinding.
+    if (smsFrameExpired()) {
+        reportSmsDiagnostics();
+        harmonia::core::Logger::error("Theia SMS logical frame exceeded its {:.0f} s completion deadline - "
+                                      "failing the frame (the queue never reached Ready)",
+                                      m_cfg.smsFrameDeadlineSeconds);
+        m_frameError = VK_ERROR_UNKNOWN;
+        return std::unexpected(m_frameError);
+    }
     const auto completion = m_sms.completion();
     if (!completion) {
         m_frameError = completion.error();
@@ -424,6 +436,16 @@ VkResult GiPass::recordContinuation(VkCommandBuffer cmd) noexcept {
         return m_frameError;
     if (!m_frameRecorded || !m_smsFrameActive || cmd == VK_NULL_HANDLE) {
         m_frameError = VK_ERROR_INITIALIZATION_FAILED;
+        return m_frameError;
+    }
+    // Same bounded completion as frameReady(): a stalled frame must fail here too, so a
+    // continuation loop cannot grind past the deadline between two readiness checks.
+    if (smsFrameExpired()) {
+        reportSmsDiagnostics();
+        harmonia::core::Logger::error("Theia SMS logical frame exceeded its {:.0f} s completion deadline during a "
+                                      "continuation - failing the frame (the queue never reached Ready)",
+                                      m_cfg.smsFrameDeadlineSeconds);
+        m_frameError = VK_ERROR_UNKNOWN;
         return m_frameError;
     }
     m_descWriters[m_activeSlot].bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout);
