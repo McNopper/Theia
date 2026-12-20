@@ -334,6 +334,19 @@ are pushed together with the release commits.
 
 The release history, newest first.
 
+### v1.2.2-pre-alpha (2026-12-20)
+
+- Consumes Harmonia v1.2.2-pre-alpha (the Cycles light-pass AOV routing) and Aether
+  v1.2.2-pre-alpha. The AOV env-tail light hits follow the shared rule (the loop counter is
+  the surface count at the hit), matching Hyperion 1:1 (the nook indirect bucket ratio
+  1.030). The stale `test_light_path_aov.cpp` WIP is replaced by five registered
+  source-contract tests of the second-dispatch design (5/5). `tools/check_arch.py` 1.5.2
+  (gate clean); `device_fault_*.bin` ignored.
+- Both galleries and the four Shader Playground views regenerated on the fixed renderer and
+  the source-faithful four-view data, rendered sequentially. The long SMS/GI fixture class is
+  not executed for releases (owner policy); this release's gate: the AOV contract tests 5/5,
+  the targeted fast selection 21/21, the architecture gate clean.
+
 ### v1.2.1-pre-alpha (2026-12-19)
 
 - Consumes Harmonia v1.2.1-pre-alpha (the shared presence-gate roll) and Aether

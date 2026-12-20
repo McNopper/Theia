@@ -1,3 +1,26 @@
+# Theia v1.2.2-pre-alpha (2026-12-20) — prerelease
+
+Patch release (fixes only). Consumes **Harmonia v1.2.2-pre-alpha + Aether v1.2.2-pre-alpha**.
+
+## Changes
+
+- The light-path AOV's env-tail light hits follow the shared Cycles rule
+  (`gi_aov.comp.slang` routes them through `aovAccumLightHit` and classifies with the loop
+  counter — the surface count at the hit — matching Hyperion's miss shader 1:1; the
+  Theia/Hyperion indirect bucket ratio on the nook is 1.030).
+- The stale `tests/module/test_light_path_aov.cpp` WIP is replaced by five source-contract
+  tests of the current second-dispatch design (the shared 8-field `AovBuckets` order and EXR
+  layer order, the shader's eight ordered bucket writes, the bucket-0 `.w` conservation
+  flag, the combined-module no-own-push-constants invariant, the walk gate with zero-init
+  radiance) — registered in the module suite.
+- `tools/check_arch.py` vendored at 1.5.2 (gate clean); `device_fault_*.bin` dumps ignored.
+
+## Verification
+
+- The AOV contract tests 5/5; the targeted fast selection (scene/cull/instance/struct) 21/21;
+  architecture gate clean. The long SMS/GI fixture class is not executed for releases (owner
+  policy 2026-12-19).
+
 # Theia v1.2.1-pre-alpha (2026-12-19) — prerelease
 
 Consumes **Harmonia v1.2.1-pre-alpha + Aether v1.2.1-pre-alpha**. It fixes the reported
