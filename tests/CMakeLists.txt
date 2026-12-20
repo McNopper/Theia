@@ -29,6 +29,7 @@ set(THEIA_MODULE_TEST_SOURCES
     module/test_restir_di_temporal.cpp
     module/test_storage_layout.cpp
     module/test_bindless_texture_bounds.cpp
+    module/test_light_path_aov.cpp
 )
 
 add_executable(theia_module_tests ${THEIA_MODULE_TEST_SOURCES})
@@ -58,6 +59,7 @@ add_dependencies(theia_module_tests theia_sms_test_shaders)
 target_compile_definitions(theia_module_tests PRIVATE
     THEIA_TEST_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
     THEIA_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    THEIA_HARMONIA_SHADER_DIR="${HARMONIA_SHADER_SOURCE_DIR}"
 )
 target_link_libraries(theia_module_tests
     PRIVATE

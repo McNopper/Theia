@@ -90,3 +90,6 @@ screenshots-cache-off/
 receipts/
 __pycache__/
 *.pyc
+
+# GPU fault-diagnostics dumps (FaultDiagnostics writes these to the CWD on a device fault)
+device_fault_*.bin
