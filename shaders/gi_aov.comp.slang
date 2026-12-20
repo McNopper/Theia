@@ -105,9 +105,11 @@ void aovMain(uint3 tid : SV_DispatchThreadID) {
         const float3 dir = normalize(state.nextDirection);
         GiHit h = traceClosestHit(origin, dir, kInf, 0.0);
         if (!h.hit) {
-            // Environment miss, split exactly like Hyperion's miss shader: a camera-ray
-            // miss (depth 0, opacity pass-through resume) is the `environment` bucket;
-            // anything deeper is the carried component's indirect.
+            // Environment miss, routed exactly like Hyperion's miss shader: a camera-ray miss
+            // (depth 0, opacity pass-through resume) is the `environment` bucket; a continuation's
+            // tail is a light-source hit under Cycles' light-pass rule (aovAccumLightHit) - the
+            // camera-visible surface's own continuation reaching the HDRI is its DIRECT light,
+            // only a continuation that left an intermediate surface is indirect.
             if (envEnabled) {
                 const float3 Le = sampleEnvMapLatLong(t_envMap, s_env, dir, lensParams.environmentRotation) *
                                   envLuminanceScale;
@@ -119,10 +121,13 @@ void aovMain(uint3 tid : SV_DispatchThreadID) {
                     misW = state.lastBsdfPdf / max(state.lastBsdfPdf + envPdf, 1.0e-6);
                 }
                 const float3 contrib = state.throughput * Le * misW;
-                if (state.depth == 0u) {
+                // `depth`, not `state.depth`: the loop counter already counts the surface that
+                // spawned this ray (state.depth still holds that vertex's index). 0 = the camera
+                // ray itself (after opacity pass-throughs) reaching the sky -> `environment`.
+                if (depth == 0u) {
                     state.aov.environment += contrib;
                 } else {
-                    aovAccumIndirect(state.aov, state.aovComponent, contrib);
+                    aovAccumLightHit(state.aov, state.aovComponent, depth, contrib);
                 }
             }
             break;
