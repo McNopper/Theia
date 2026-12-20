@@ -173,7 +173,7 @@ EXIT_VIOLATIONS = 1
 EXIT_USAGE = 2
 EXIT_SKIP = 77
 
-CHECK_ARCH_VERSION = "1.5.1"
+CHECK_ARCH_VERSION = "1.5.2"
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.MULTILINE)
 ARCH_BLOCK_RE = re.compile(r"```arch[ \t]*\r?\n(.*?)```", re.DOTALL)
@@ -264,7 +264,8 @@ def _check_extensions(path, key, values):
     the gate into a silent skip."""
     bad = [x for x in values if len(x) < 2 or not x.startswith(".")]
     if bad:
-        raise ContractError(f"{path}: {key}: each entry starts with '.', got {bad}")
+        message = f"{path}: {key}: each entry starts with '.', got {bad}"
+        raise ContractError(message)
 
 
 def _safe_id(path):
@@ -278,7 +279,8 @@ class Contract:
         self.path = path
         blocks = ARCH_BLOCK_RE.findall(text)
         if not blocks:
-            raise ContractError(f"{path}: no ```arch block (the machine contract)")
+            message = f"{path}: no ```arch block (the machine contract)"
+            raise ContractError(message)
         knobs: dict[str, str] = {}
         layers: list[str] = []
         modules: list[tuple[str, str | None]] = []  # (path, layer-or-None)
@@ -304,51 +306,55 @@ class Contract:
                     k, v = line.split(":", 1)
                     key = k.strip()
                     if key not in KNOB_KEYS:
-                        raise ContractError(
+                        message = (
                             f"{path}: unknown knob {key!r} (known: {sorted(KNOB_KEYS)})"
                         )
+                        raise ContractError(message)
                     if key in knobs:
                         # last-wins would silently drop the first declaration
-                        raise ContractError(
+                        message = (
                             f"{path}: duplicate knob {key!r} (declare each knob once)"
                         )
+                        raise ContractError(message)
                     knobs[key] = v.strip()
                     continue
-                raise ContractError(
-                    f"{path}: cannot parse contract line: {raw.strip()!r}"
-                )
+                message = f"{path}: cannot parse contract line: {raw.strip()!r}"
+                raise ContractError(message)
 
         dupes = sorted({layer for layer in layers if layers.count(layer) > 1})
         if dupes:
-            raise ContractError(f"{path}: duplicate layer declarations {dupes}")
+            message = f"{path}: duplicate layer declarations {dupes}"
+            raise ContractError(message)
         self.stack = layers  # bottom-up: first = the bottom
         self.rank = {name: i for i, name in enumerate(layers)}
         dupes = sorted({p for p, _ in modules if [x for x, _ in modules].count(p) > 1})
         if dupes:
-            raise ContractError(f"{path}: duplicate module declarations {dupes}")
+            message = f"{path}: duplicate module declarations {dupes}"
+            raise ContractError(message)
         self.modules = {p for p, _ in modules}
         self.layer_of: dict[str, str] = {}
         for p, lay in modules:
             if lay is not None and lay not in self.rank:
-                raise ContractError(
+                message = (
                     f"{path}: module {p} in undeclared layer {lay!r} "
                     f"(declare it with 'layer')"
                 )
+                raise ContractError(message)
             if lay is not None:
                 self.layer_of[p] = lay
         self.edges = set(edges)
         for a, b in edges:
             missing = [x for x in (a, b) if x not in self.modules]
             if missing:
-                raise ContractError(
+                message = (
                     f"{path}: edge {a} -> {b} references undeclared "
                     f"module(s) {missing} (declare them with 'module')"
                 )
+                raise ContractError(message)
         selfloops = sorted({a for a, b in edges if a == b})
         if selfloops:
-            raise ContractError(
-                f"{path}: self-edges are implicit, drop them: {selfloops}"
-            )
+            message = f"{path}: self-edges are implicit, drop them: {selfloops}"
+            raise ContractError(message)
 
         def lst(key, default):
             v = knobs.get(key)
@@ -362,19 +368,20 @@ class Contract:
                 return True
             if v.lower() in ("false", "no", "off"):
                 return False
-            raise ContractError(f"{path}: {key}: true/false expected, got {v!r}")
+            message = f"{path}: {key}: true/false expected, got {v!r}"
+            raise ContractError(message)
 
         self.roots = [_norm_root(r) for r in lst("scan", [])]
         if not self.roots:
-            raise ContractError(
-                f"{path}: the contract needs 'scan:' (at least one root)"
-            )
+            message = f"{path}: the contract needs 'scan:' (at least one root)"
+            raise ContractError(message)
         self.extensions = lst("extensions", DEFAULT_EXTS)
         _check_extensions(path, "extensions", self.extensions)
         self.exclude_dirs = lst("exclude", DEFAULT_EXCLUDES)
         self.unclassified = knobs.get("unclassified") or "error"
         if self.unclassified not in ("error", "ignore"):
-            raise ContractError(f"{path}: unclassified: error|ignore expected")
+            message = f"{path}: unclassified: error|ignore expected"
+            raise ContractError(message)
         self.external = lst("external", [])
         self.forbidden = lst("forbidden", [])
         self.relative_quotes = flag("quotes_relative", True)
@@ -383,42 +390,42 @@ class Contract:
         self.ns_root = knobs.get("namespace_root") or None
         self.ns_module = knobs.get("namespace_module") or None
         if bool(self.ns_root) != bool(self.ns_module):
-            raise ContractError(
-                f"{path}: namespace_root and namespace_module go together"
-            )
+            message = f"{path}: namespace_root and namespace_module go together"
+            raise ContractError(message)
         if self.ns_root and not NAMESPACE_RE.match(self.ns_root):
-            raise ContractError(
+            message = (
                 f"{path}: namespace_root: a C++ namespace expected "
                 f"(e.g. proj or proj::core), got {self.ns_root!r}"
             )
+            raise ContractError(message)
         if self.ns_module and not any(
             m == self.ns_module or m.startswith(self.ns_module + "/")
             for m in self.modules
         ):
-            raise ContractError(
+            message = (
                 f"{path}: namespace_module {self.ns_module!r} is neither a "
                 "declared module nor the path prefix of one"
             )
+            raise ContractError(message)
         self.ns_require_all = lst("namespace_require", [])
         _check_extensions(path, "namespace_require", self.ns_require_all)
         if self.ns_require_all and not self.ns_root:
-            raise ContractError(
+            message = (
                 f"{path}: namespace_require needs namespace_root and "
                 "namespace_module (the gate it tightens)"
             )
+            raise ContractError(message)
         # rooted-include bases per repository (see _prefix_bases)
         self.prefix_cache: dict[str, dict[str, list[str]]] = {}
 
         self.graph = knobs.get("graph") or "regex"
         if self.graph not in ("regex", "scan-deps"):
-            raise ContractError(
-                f"{path}: graph: regex|scan-deps expected, got {self.graph!r}"
-            )
+            message = f"{path}: graph: regex|scan-deps expected, got {self.graph!r}"
+            raise ContractError(message)
         self.db = knobs.get("db") or ""
         if self.graph == "scan-deps" and not self.db:
-            raise ContractError(
-                f"{path}: graph: scan-deps needs 'db:' (the compile database)"
-            )
+            message = f"{path}: graph: scan-deps needs 'db:' (the compile database)"
+            raise ContractError(message)
         self.clang_scan_deps = (
             knobs.get("clang_scan_deps")
             or os.environ.get("CHECK_ARCH_CLANG_SCAN_DEPS")
@@ -426,12 +433,12 @@ class Contract:
         )
         self.nesting = knobs.get("nesting") or "off"
         if self.nesting not in ("off", "error"):
-            raise ContractError(
-                f"{path}: nesting: off|error expected, got {self.nesting!r}"
-            )
+            message = f"{path}: nesting: off|error expected, got {self.nesting!r}"
+            raise ContractError(message)
         self.unresolved_policy = knobs.get("unresolved") or "info"
         if self.unresolved_policy not in ("info", "error"):
-            raise ContractError(f"{path}: unresolved: info|error expected")
+            message = f"{path}: unresolved: info|error expected"
+            raise ContractError(message)
         self.quotes_resolve = knobs.get("quotes_resolve") or None
         if self.quotes_resolve and self.quotes_resolve not in (
             "includer",
@@ -439,46 +446,48 @@ class Contract:
             "includer-then-root",
             "root-then-includer",
         ):
-            raise ContractError(
+            message = (
                 f"{path}: quotes_resolve: includer | root | "
                 "includer-then-root | root-then-includer expected"
             )
+            raise ContractError(message)
         self.within_layer = knobs.get("within_layer") or "deny"
         if self.within_layer not in ("deny", "allow", "warn"):
-            raise ContractError(f"{path}: within_layer: deny|allow|warn expected")
+            message = f"{path}: within_layer: deny|allow|warn expected"
+            raise ContractError(message)
         self.smells = knobs.get("smells") or "report"
         if self.smells not in ("off", "report", "warn"):
-            raise ContractError(f"{path}: smells: off|report|warn expected")
+            message = f"{path}: smells: off|report|warn expected"
+            raise ContractError(message)
         self.smell_limits = dict(SMELL_LIMIT_DEFAULTS)
         lim = knobs.get("smell_limits")
         if lim:
             for item in lim.replace(",", " ").split():
                 if "=" not in item:
-                    raise ContractError(
-                        f"{path}: smell_limits: key=value expected, got {item!r}"
-                    )
+                    message = f"{path}: smell_limits: key=value expected, got {item!r}"
+                    raise ContractError(message)
                 k, v = item.split("=", 1)
                 if k not in SMELL_LIMIT_DEFAULTS:
-                    raise ContractError(
+                    message = (
                         f"{path}: smell_limits: unknown limit {k!r} "
                         f"(known: {sorted(SMELL_LIMIT_DEFAULTS)})"
                     )
+                    raise ContractError(message)
                 if not v.isdigit():
-                    raise ContractError(
-                        f"{path}: smell_limits: {k}: integer expected, got {v!r}"
-                    )
+                    message = f"{path}: smell_limits: {k}: integer expected, got {v!r}"
+                    raise ContractError(message)
                 self.smell_limits[k] = int(v)
         self.kind = knobs.get("kind") or "application"
         if self.kind not in ("application", "library"):
-            raise ContractError(
-                f"{path}: kind: application|library expected, got {self.kind!r}"
-            )
+            message = f"{path}: kind: application|library expected, got {self.kind!r}"
+            raise ContractError(message)
         self.header_size = knobs.get("header_size") or "warn"
         if self.header_size not in ("report", "warn", "error"):
-            raise ContractError(
+            message = (
                 f"{path}: header_size: report|warn|error expected, "
                 f"got {self.header_size!r}"
             )
+            raise ContractError(message)
 
     def quote_chain(self):
         """How a quoted include resolves, in order: 'includer' = relative to
@@ -653,13 +662,15 @@ def load_contract_text(repo, doc_arg):
             None,
         )
         if p is None:
-            raise ContractError(
+            message = (
                 "no contract document found (looked for "
                 + ", ".join(DOC_CANDIDATES)
                 + "; run check_arch.py --derive to draft one)"
             )
+            raise ContractError(message)
     if not os.path.isfile(p):
-        raise ContractError(f"contract document not found: {p}")
+        message = f"contract document not found: {p}"
+        raise ContractError(message)
     # newline="": the document's own line endings survive the round trip -
     # a CRLF working tree must not be silently normalized to LF
     with open(p, encoding="utf-8", newline="") as fh:
@@ -676,9 +687,10 @@ def _diagram_span(text):
     if a < 0 and b < 0:
         return None
     if a < 0 or b < a:
-        raise ContractError(
+        message = (
             f"diagram markers malformed: {DIAGRAM_BEGIN} must precede {DIAGRAM_END}"
         )
+        raise ContractError(message)
     return a, b
 
 
@@ -729,9 +741,8 @@ def scan_files(contract, repo):
     otherwise drop its sources from the gate in silence."""
     missing = [r for r in contract.roots if not os.path.isdir(os.path.join(repo, r))]
     if missing:
-        raise ContractError(
-            f"{contract.path}: scan root(s) {missing} do not exist under {repo}"
-        )
+        message = f"{contract.path}: scan root(s) {missing} do not exist under {repo}"
+        raise ContractError(message)
     files, _ = _walk_sources(
         repo, contract.roots, contract.extensions, contract.exclude_dirs
     )
@@ -832,10 +843,11 @@ def build_graph(contract, repo, files, observed=None):
                     if target.replace("\\", "/").endswith(suffix)
                 )
                 if len(candidates) > 1:
-                    raise ContractError(
+                    message = (
                         f'{rel}: ambiguous project include "{inc}" '
                         f"(observed candidates: {[files[x] for x in candidates]})"
                     )
+                    raise ContractError(message)
                 if candidates:
                     t = candidates[0]
             if t is None:
@@ -3100,10 +3112,11 @@ def main(argv=None):
     repo = os.path.abspath(args.repo) if args.repo else os.path.dirname(here)
 
     if args.derive:
-        if args.scan:
-            roots = [_norm_root(r.strip()) for r in args.scan.split(",") if r.strip()]
-        else:
-            roots = detect_roots(repo)
+        roots = (
+            [_norm_root(r.strip()) for r in args.scan.split(",") if r.strip()]
+            if args.scan
+            else detect_roots(repo)
+        )
         if not roots:
             print("derive: no source roots found (pass --scan DIRS)")
             return EXIT_SKIP
