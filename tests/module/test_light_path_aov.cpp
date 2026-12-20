@@ -28,8 +28,12 @@ std::string readSource(const std::filesystem::path& rel) {
     return readText(std::filesystem::path(THEIA_SOURCE_DIR) / rel);
 }
 
-std::string giAovSource() { return readSource("shaders/gi_aov.comp.slang"); }
-std::string aovTypesSource() { return readText(std::filesystem::path(THEIA_HARMONIA_SHADER_DIR) / "aov_types.slang"); }
+std::string giAovSource() {
+    return readSource("shaders/gi_aov.comp.slang");
+}
+std::string aovTypesSource() {
+    return readText(std::filesystem::path(THEIA_HARMONIA_SHADER_DIR) / "aov_types.slang");
+}
 
 } // namespace
 
@@ -57,9 +61,14 @@ TEST(TheiaAovBucketContract, SharedStructIsTheDocumentedEightInOrder) {
         fields.push_back(source.substr(nameStart, nameEnd - nameStart));
         p = nameEnd;
     }
-    const std::vector<std::string> expected{"diffuseDirect",     "diffuseIndirect", "glossyDirect",
-                                            "glossyIndirect",    "transmissionDirect",
-                                            "transmissionIndirect", "environment",  "emit"};
+    const std::vector<std::string> expected{"diffuseDirect",
+                                            "diffuseIndirect",
+                                            "glossyDirect",
+                                            "glossyIndirect",
+                                            "transmissionDirect",
+                                            "transmissionIndirect",
+                                            "environment",
+                                            "emit"};
     EXPECT_EQ(fields, expected);
 }
 
@@ -68,10 +77,14 @@ TEST(TheiaAovBucketContract, ShaderWritesAllEightBucketsInThatOrder) {
     // an index >= 8 or a reordered field would silently corrupt the EXR layers.
     const std::string source = giAovSource();
     ASSERT_FALSE(source.empty());
-    const std::vector<std::string> expected{"a.diffuseDirect",     "a.diffuseIndirect",
-                                            "a.glossyDirect",       "a.glossyIndirect",
-                                            "a.transmissionDirect", "a.transmissionIndirect",
-                                            "a.environment",        "a.emit"};
+    const std::vector<std::string> expected{"a.diffuseDirect",
+                                            "a.diffuseIndirect",
+                                            "a.glossyDirect",
+                                            "a.glossyIndirect",
+                                            "a.transmissionDirect",
+                                            "a.transmissionIndirect",
+                                            "a.environment",
+                                            "a.emit"};
     for (std::uint32_t bucket = 0; bucket < 8u; ++bucket) {
         const std::string needle = "t_aovBuckets[aovBase + " + std::to_string(bucket) + "u]";
         const std::size_t at = source.find(needle);
@@ -122,9 +135,9 @@ TEST(TheiaAovModuleContract, WalkRunsTheSharedGateAndEmptyStart) {
     EXPECT_NE(source.find("state.aovEnabled"), std::string::npos);
     EXPECT_NE(source.find("state.aov = aovEmpty()"), std::string::npos);
     EXPECT_NE(source.find("state.radiance = 0.0.xxx;"), std::string::npos);
-    const std::string withoutInit = source.substr(0, source.find("state.radiance = 0.0.xxx;")) +
-                                    source.substr(source.find("state.radiance = 0.0.xxx;") +
-                                                  std::string("state.radiance = 0.0.xxx;").size());
+    const std::string withoutInit =
+        source.substr(0, source.find("state.radiance = 0.0.xxx;")) +
+        source.substr(source.find("state.radiance = 0.0.xxx;") + std::string("state.radiance = 0.0.xxx;").size());
     EXPECT_EQ(withoutInit.find("state.radiance ="), std::string::npos)
         << "the AOV walk must not replace the shared radiance accumulation";
 }
