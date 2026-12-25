@@ -72,8 +72,6 @@ build/theia.exe --scene cornell_classic --output out.exr --offscreen-frames 256 
   an output frame are spread over the exposure and all of them accumulate into one image. Compare
   a shuttered frame with Hyperion rendered with the same flags and the same `--rng-seed`; the
   jitter of each time sample depends on the seed.
-- A scene with a `[haze]` section renders with its distance haze, through the shared
-  `Harmonia/shaders/haze.slang`; nothing is switched on for it.
 - Lens glare comes from Harmonia's `--glare` and `--glare-threshold`: it is in the PNG of a
   capture, never in the EXR, and `--no-postfx` turns it off.
 - A black window at start-up and after every resize is normal while pipelines are built.

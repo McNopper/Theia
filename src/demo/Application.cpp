@@ -447,16 +447,17 @@ void Application::record(VkCommandBuffer cmd, const harmonia::app::RenderTarget&
     m_passTimer.beginFrame(frameIndex() % 2U);
 
     // ANI2 (PERF3 follow-through): drive the shared TLAS update for animated
-    // scenes. Deterministic tick clock (Aether ANI2): seconds = tick / fps, so the
-    // same logical frame always renders the same scene state. The tick is
-    // animationFrameIndex(): the raw frame index normally, PINNED to the output
-    // frame during ANI7 sequence renders, so every accumulation sample of output
-    // frame k renders the same scene state. The update refits in place (periodic
-    // full rebuild) via the harmonia::scene_rt policy - host one-shot submissions,
-    // ordered before this frame's work. A changed tick invalidates the
-    // accumulation history (resetAccumulation) - once per output frame in a
-    // sequence render, once per frame in the classic paths as before. TAA /
-    // motion-vector correctness for animated instances is ANI3 (shipped).
+    // scenes on the shared animationClock() key. Outside a sequence capture the
+    // clock is the raw per-render-frame tick (animationFrameIndex(), seconds =
+    // tick / fps). In an ANI7 sequence render without a shutter it is pinned to
+    // the output frame (all samples of output frame k render the same state, or
+    // one capture-interval instant); with a shutter it advances once per
+    // time-sample stratum across the exposure (sequenceSampleClock). The update
+    // refits in place (periodic full rebuild) via the harmonia::scene_rt policy -
+    // host one-shot submissions, ordered before this frame's work. A changed
+    // clock key calls resetAccumulation() in the classic paths; in a sequence
+    // capture the host owns the single reset per output frame instead.
+    // TAA / motion-vector correctness for animated instances is ANI3 (shipped).
     // ANI4 renderer half: skin-carrying scenes enter the same tick block (a
     // skin-only scene has no tracks but its POSE changes with the tick): the
     // deformation runs after the stamp and before the TLAS update -
@@ -521,8 +522,9 @@ void Application::record(VkCommandBuffer cmd, const harmonia::app::RenderTarget&
                                              Millis(std::chrono::steady_clock::now() - stamped).count());
             }
             // A sequence capture restarts accumulation once per output frame
-            // and owns that restart: with a shutter the tick changes from
-            // sample to sample inside one frame, and all of them accumulate.
+            // (in AppOffscreen) and owns that restart: with a shutter the time
+            // changes once per time-sample stratum (consecutive samples share
+            // one instant via timeSampleOfFrame), and all accumulate.
             if (!sequenceCaptureActive()) {
                 resetAccumulation();
             }

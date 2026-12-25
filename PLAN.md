@@ -88,7 +88,7 @@ class it ran.
 | OpenPBR display-transform mismatch | Fixed and verified | Final v8 full-resolution OpenPBR parity: SSIM 0.826779, Rel-MSE 0.080253 and zero diagnostics. Both AgX PNGs independently match their EXRs within one 8-bit level |
 | `GpuCullPass::reserve` before `initialize` | Complete | Supported order and capacity are covered by regression tests |
 | Regression-test robustness and missing branches | Complete | Includes TLAS, cull-capacity, glare, visibility-miss, self-emissive and loader-driven animated bounds coverage |
-| Validation and documentation gaps | Not started | Parameterize glare validation scenes instead of the single Cornell scene, remove the duplicate haze bullets in `AGENTS.md`, and correct the sequence-capture accumulation comment in `Application.cpp` |
+| Validation and documentation gaps | Complete | `check_vulkan_validation.py --glare-scenes` defaults to the validation manifest (unit tests in `test_check_vulkan_validation.py`); expanded gate run on all 15 manifest scenes x both renderers x plain+glare = 60/60 clean, zero Vulkan validation warnings/errors (`OFFSCREEN_TIMEOUT_S` raised to cover `kCreationWaitTimeoutNs` = 600 s so cold driver JIT caches instead of livelocking on 120 s kills). Duplicate `[haze]` bullet removed from `AGENTS.md`; sequence-capture accumulation comments corrected (`timeSampleOfFrame` strata, not per sample) |
 
 Decided and closed:
 
