@@ -65,6 +65,7 @@ void aovMain(uint3 tid : SV_DispatchThreadID) {
     state.disableRR = 0u;
     state.captureHybridMode = 0u;
     state.sampledAlphaPrev = 1.0;
+    state.lastLobeType = 0u;
     state.arrivalDist = 0.0;
     state.prevPosition = primary.position;
     state.prevNormal = primary.normal;

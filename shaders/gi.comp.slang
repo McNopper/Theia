@@ -1414,6 +1414,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
     // Gap B: the hybrid criteria and their inputs (site map: Theia/PLAN.md b4fd92a).
     state.captureHybridMode = (reconnectShiftEnabled & 2u) != 0u ? 1u : 0u;
     state.sampledAlphaPrev = saturate(primary.mat.specularRoughAnisoIor.x); // material default;
+    state.lastLobeType = 0u;
     //   overwritten by the primary's actual sampled lobe below (a pass-through primary keeps it)
     state.arrivalDist = 0.0;
     state.prevPosition = primary.position; // Gap A: origin of the first hop /
@@ -1498,19 +1499,22 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
             // Gap B: the primary's sampled-lobe alpha feeds the first pair test.
             state.sampledAlphaPrev = bs.lobeAlpha;
         }
-        // Shadow-terminator consistency at the primary vertex (Chiang 2019, see Harmonia
-        // bsdf_shared.slang): the continuation throughput carries the same microstructure
-        // shadowing that attenuates NEE, keeping the MIS integrand identical across
-        // techniques (mirrors the shared integrateSurface, which covers bounce 1+).
-        float gPrim;
-        float fPrim = shadowTerminatorFactor(primary.normal, primary.geoNormal,
-                                             normalize(bs.direction), gPrim);
-        if (fPrim <= 0.0) {
-            state.terminated = true; // sampled direction self-shadowed by the microstructure
+        // Shadow-terminator consistency at the primary vertex on NON-TRANSMIT
+        // continuations (mirrors integrateSurface and the reference's
+        // `if (label & LABEL_TRANSMIT) {} else if (...)`, fd544 bsdf.h:305-323).
+        float gPrim = 1.0;
+        float fPrim = 1.0;
+        if (bs.lobeType != 2u) {
+            fPrim = shadowTerminatorFactor(primary.normal, primary.geoNormal,
+                                           normalize(bs.direction), gPrim);
+            if (fPrim <= 0.0) {
+                state.terminated = true; // sampled direction self-shadowed by the microstructure
+            }
         }
         state.throughput = bs.weight * fPrim;
         state.specularBounce = bs.isDelta;
         state.lastBsdfPdf = bs.isDelta ? 1.0e30 : bs.pdf;
+        state.lastLobeType = bs.lobeType;
         // G9/G10: capture a primary-vertex medium entry (bulk SSS / transmission scatter) so the
         // shared walk runs on the first segment too, matching Hyperion's primary SSS handling.
         state.insideMedium = bs.entersMedium;
@@ -1530,6 +1534,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
         origin = numericalRayOrigin(primary.position, primary.geoNormal, fwd, kNullInteractionEpsilon);
         dir = normalize(fwd);
         state.passedThrough = true;
+        state.lastLobeType = 0u;
     }
 
     if (smsEnabled!=0u) {
@@ -1772,6 +1777,7 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
             const float3 hopAxis = normalize(dHop);
             state.rec.hopDir[bounce] = normalize(dir);
             state.rec.hopPdf[bounce] = state.lastBsdfPdf;
+            state.rec.flags |= (state.lastLobeType == 2u ? (0x100u << bounce) : 0u);
             state.rec.hopDist2[bounce] = max(dot(dHop, dHop), 1.0e-12);
             state.rec.hopGSource[bounce] = max(dot(h.shadingNormal, -hopAxis), 0.0) /
                                           state.rec.hopDist2[bounce];
@@ -2173,8 +2179,9 @@ bool tryReconnectionShift(SurfaceHit primary, PathReservoir neighbor, float adap
         surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface), 1.0e-10);
     const float3 fK = evalBSDF(surfK.mat, woK, rec.omegaK,
         surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
-    float gContK;
-    const float fTermK = shadowTerminatorFactor(surfK.normal, surfK.geoNormal, rec.omegaK, gContK);
+    float gContK = 1.0;
+    const float fTermK = (rec.flags & 0x40u) != 0u ? 1.0
+        : shadowTerminatorFactor(surfK.normal, surfK.geoNormal, rec.omegaK, gContK);
     if (fTermK <= 0.0) {
         return false;
     }
@@ -2288,9 +2295,9 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
         const float3 f_j = evalBSDF(hopFrom.mat, hopFrom.wo, hopDir_j,
             hopFrom.normal, hopFrom.T, hopFrom.B, hopFrom.coatN, hopFrom.coatT, hopFrom.coatB,
             hopFrom.backface);
-        float gHop_j;
-        const float fTerm_j = shadowTerminatorFactor(hopFrom.normal, hopFrom.geoNormal,
-                                                     hopDir_j, gHop_j);
+        float gHop_j = 1.0;
+        const float fTerm_j = (rec.flags & (0x100u << j)) != 0u ? 1.0
+            : shadowTerminatorFactor(hopFrom.normal, hopFrom.geoNormal, hopDir_j, gHop_j);
         if (fTerm_j <= 0.0) {
             return false;
         }
@@ -2399,8 +2406,9 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
         surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface), 1.0e-10);
     const float3 fK = evalBSDF(surfK.mat, woK, rec.omegaK,
         surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
-    float gContK;
-    const float fTermK = shadowTerminatorFactor(surfK.normal, surfK.geoNormal, rec.omegaK, gContK);
+    float gContK = 1.0;
+    const float fTermK = (rec.flags & 0x40u) != 0u ? 1.0
+        : shadowTerminatorFactor(surfK.normal, surfK.geoNormal, rec.omegaK, gContK);
     if (fTermK <= 0.0) {
         return false;
     }
