@@ -1,4 +1,65 @@
-# Theia v1.2.2-pre-alpha (2026-12-20) — prerelease
+# Theia Unreleased integration candidate (2026-12-26) - local, untagged, not pushed
+
+Integration candidate consuming the local working-tree Harmonia candidate via
+`FETCHCONTENT_SOURCE_DIR_HARMONIA` override. Version and `FetchContent` pins remain at 1.2.2
+until upstream tags exist and a coordinated release commit moves them.
+
+## Changes
+- Adapts to Harmonia's per-channel AOV pass weights (`shaders/gi_aov.comp.slang` carries
+  per-channel diffuse/glossy weights matching Hyperion's pass routing).
+- Shares Harmonia's Cycles-aligned effective BSDF (`meshNormal` / `geoNormal`) across
+  `shaders/gi.comp.slang` and `shaders/forward_render.frag.slang`: `makeSurfaceHit` and SSS exit
+  set `SurfaceHit.meshNormal`, NEE/reservoir/reconnection/shift weights pass `meshNormal` and
+  `geoNormal` to `evalBSDF`/`pdfBSDF`/`sampleBSDF` and drop outer Chiang multipliers (no double
+  or mismatched MIS weighting); raster forward pass computes pure biased-ray shadow visibility
+  (`traceDirectShadow`) and evaluates per-lobe `M_c` inside shared `evalBSDF` with pre-normal-map
+  smooth normal `meshN`.
+- Regenerates all 36 README screenshot PNGs in `screenshots/` at 1280x720, 256 accumulated
+  frames with validation layers on (30 gallery scenes, 4 Playground views, 2 static light-off
+  Bistro views). Updates `README.md` budget/terminator text and `RELEASE_NOTES.md` path label.
+
+## Verification (local Windows, validation layers on)
+- Release test class per owner policy (2026-12-19: long SMS/GI `FrameFixture` class never run
+  for releases; runs only on bug investigation): `ctest -E "FrameFixture" --output-on-failure -j 1`
+  **106/106 passed, 0 failed, 0 skipped** (exit 0, 509.09 s). CTest `-N` inventory on this build:
+  121 registered tests = 106 non-`FrameFixture` + 15 `FrameFixture` (so exactly the 15
+  `FrameFixture` tests were excluded and all 106 other registered tests executed). The 106
+  include `test_tidy` (38.37 s), `test_arch` (0.13 s), all 5 AOV contract tests (5/5: 3
+  `TheiaAovBucketContract` + 2 `TheiaAovModuleContract`; `SmsAovFrameFixture` is inside the
+  excluded long class per policy), scene/cull/instance/struct tests and the rest of the fast
+  selection.
+- 15-scene manifest parity against Hyperion (unchanged limits): **15/15 pass** (worst mean_diff
+  71.671, worst Rel-MSE 34.6357, min SSIM 0.6987, min histogram 0.9407); `shaderball_transmission`
+  mean 43.336, Rel-MSE 29.7337, SSIM 0.879, histogram 0.9685 (improved from recorded 67.028 /
+  193.5173 / 0.8479 / 0.9109).
+- Harmonia's Vulkan validation check script, default gate: **60/60 runs clean** (zero Vulkan
+  validation warnings/errors on both renderers, base and glare modes; the gate also checks
+  app-level warning/error tags, so 0 app warnings were recorded in the 60 validation runs at
+  parity budget — the 4 heap-budget advisories below occurred only in the 1280x720, 256-frame
+  Playground screenshot captures).
+- README screenshots: all 36 promoted PNGs exit 0, valid 1280x720 PNGs, **0 Vulkan validation
+  lines and 0 app error lines**. The only app warning lines (4, `[THEIA][WARNING]`) are Harmonia's
+  pre-existing non-validation heap-budget advisory on the 4 Playground scenes, emitted by
+  the shared offscreen capture app in Harmonia (AppOffscreen.cpp):
+  GPU memory heap 0 at 92% / 93% of budget (9800.28 / 10527.73-10690.69 MiB) before capture
+  — an app-level budget advisory, not a VUID or Vulkan validation message. Versus prior tracked
+  PNGs: **0 metric flags, 0 structural errors**, luma ratios **0.9896 to 1.0147**
+  (`cornell_classic` mean abs diff 0.001/255, PSNR 69.87 dB); `cornell_classic` repeat capture
+  byte-identical as README documents, `shaderball_specular` repeat differs on 0.0027% of pixels
+  by <=3 code values (25x tighter than the README's documented 0.1-1% envelope).
+- Static/lint: warning-free build, `format-check`, `cppcheck` target, `ruff`, `bandit`,
+  `actionlint`, `yamllint -d relaxed`, `docs-refs --strict` (0 findings, 0 warnings), `check_dead`
+  all exit 0. `.github/workflows/build.yml` is unchanged in content (worktree CRLF restored from
+  index after local LF yamllint run; zero git diff).
+- Linux CI cross-check in WSL2 Ubuntu: Linux `cppcheck` CI and `ruff` CI legs **PASS** on
+  Theia's sources. Theia's full Linux configure/build did **not** run to completion locally:
+  the host WSL2 service began dropping sessions and returning Wsl/Service/E_UNEXPECTED on
+  all session creation (even `-u root --shell-type none`) before Theia's clean Linux configure
+  could run; WSL was deliberately not restarted because containers are running inside it.
+  Full Linux build verification is left to hosted `ubuntu-26.04` CI (or a local retry after a
+  user-initiated WSL restart) and is **not claimed green here**.
+
+# Theia v1.2.2-pre-alpha (2026-12-20) - prerelease
 
 Patch release (fixes only). Consumes **Harmonia v1.2.2-pre-alpha + Aether v1.2.2-pre-alpha**.
 
@@ -35,7 +96,7 @@ rendering regressions; it is a prerelease.
   read in the task stage mis-strided and the transparent-routing decision read garbage —
   nearly the whole scene was routed into the depth-write-off transparent pass, which
   composites in submission order. The task and vertex shaders now import the single
-  authoritative layouts (`import common;` → `gpu_types.slang`) and all inline struct copies
+  authoritative layouts (`import common;` → `Harmonia/shaders/gpu_types.slang`) and all inline struct copies
   are deleted. Drift-proofing: compile-time size checks on the shader side pinned to the CPU
   `static_assert` values (`GpuMaterial` 400, `GpuVertex` 48, `GpuInstance` 40, `GpuMeshlet`
   32) — a future layout change now fails the shader build instead of silently mis-routing.

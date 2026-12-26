@@ -88,7 +88,7 @@ with 256 accumulated frames at 1280×720.
 Two external scenes, converted to Aether TOML and loaded like any other scene. The **OpenPBR Shader
 Playground** in its four camera views, and **Amazon Lumberyard Bistro** (ORCA core) as static scenes
 without the analytic light for rasterization - the environment and the emissive surfaces light them:
-the exterior and the wine cellar. Both are a separate download from the Aether repository (`scenes-v1.1.0-pre-alpha`), as TOML only.
+the exterior and the wine cellar. Both are a separate download from the Aether repository (`scenes-v1.1.0-pre-alpha`), as TOML only. The 30 gallery scenes are rendered by `tools/generate_gallery.ps1`; these six external-scene screenshots are rendered from their converted scene TOMLs at the same gallery budget (1280×720, 256 accumulated frames).
 
 OpenPBR Shader Playground Copyright 2024 Adobe. All rights reserved.
 
@@ -226,7 +226,7 @@ fullscreen pass draws the environment panorama as background when the scene has 
 - direct lighting from the scene's analytic lights: point, spot and directional lights are
   evaluated analytically, rect lights are integrated numerically over an 11×11 grid. Each light is
   shadowed by a ray-traced shadow ray (an inline ray query that accumulates the transmittance of
-  cutouts it crosses) and modulated by the shadow-terminator factor. The lights are binned per frame
+  cutouts it crosses) and modulated by the per-lobe bump/terminator factor inside shared `evalBSDF`. The lights are binned per frame
   into 16×16-pixel screen tiles with at most 128 lights per tile (`LightCuller`,
   `shaders/light_cull.comp.slang`); directional lights go into every tile. When no tile data exists,
   the fragment loops over all lights.
@@ -629,9 +629,14 @@ definition, never from the working directory.
 
 ```powershell
 cd build
-ctest --output-on-failure      # module suite and analysis tests
+ctest --output-on-failure      # module suite and analysis tests (all 121 registered tests)
+ctest -E "FrameFixture" --output-on-failure   # release selection (106 tests)
 ctest -LE analysis              # module suite only
 ```
+
+The long SMS/GI `FrameFixture` class (15 tests on this tree) is never run for releases or
+default verification (owner policy 2026-12-19); it runs only when investigating a bug or
+similar. Releases run `ctest -E "FrameFixture"` and record the selection.
 
 The module suite is one GoogleTest binary, `theia_module_tests` (`tests/module/`). It creates a
 hidden window and one Vulkan device with validation enabled, and covers:
@@ -753,8 +758,9 @@ priority, which helps during the capture but is no licence for two captures at o
   Harmonia's `CliParser`.
 - The contracts of the shared BSDF apply unchanged: hit records carry the raw outward-winding
   normal (`GiHit.geoNormal` is never pre-flipped; consumers flip a local copy by the outgoing
-  direction), the shadow-terminator factor is applied at every next-event-estimation and
-  continuation site, transmission tints follow MaterialX, pure absorbers use the exact Beer–Lambert
+  direction), unperturbed `meshNormal` and `geoNormal` are passed to the shared BSDF so the
+  per-lobe bump/terminator factor is applied identically at every next-event-estimation and
+  continuation site, transmission tints follow MaterialX, pure absorbers use the exact Beer-Lambert
   law, and acceleration structures are built on the device only.
 - Work is committed per repository and pushed only on request. Dependencies move in coordinated
   releases in the order slang-math, Aether, Harmonia, Theia; the release commit bumps the

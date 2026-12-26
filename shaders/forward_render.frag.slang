@@ -6,7 +6,7 @@
 
 import common; // GpuMaterial, GpuLight, GpuEmissiveTriangle, kLight* constants
 import bsdf;   // evalBSDF() -- imports common + math transitively
-import bsdf_shared; // shadowTerminatorFactor (Chiang 2019)
+import bsdf_shared; // shared bump/terminator helpers (via bsdf)
 import math;   // fresnelDielectric()
 import rng;
 import env_sample;
@@ -208,23 +208,11 @@ float traceShadow(float3 origin, float3 dir, float tMin, float tMax) {
     return (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? 0.0 : saturate(transmittance);
 }
 
-/// Shadow visibility with Chiang 2019 terminator handling (same factor as the
-/// shared estimator — full scheme + references in Harmonia bsdf_shared.slang).
-/// `N` is the interpolated shading normal, `Ng` the true facet normal (from
-/// screen-space derivatives). The factor is 0 at/below the geometric horizon
-/// (an opaque facet receives nothing from behind itself — the ray is skipped),
-/// rolls off C1-smoothly above it, and is exactly 1 on flat geometry (N == Ng).
-/// The rasterizer has no per-vertex data in the fragment stage, so the Hanika
-/// origin lift is not applied here; the factor alone masks the residual
-/// self-intersection zone for the punctual/sun lights this pass owns.
-float traceShadowTerminator(float3 origin, float3 dir, float tMin, float tMax,
-                             float3 N, float3 Ng) {
-    float g;
-    const float f = shadowTerminatorFactor(N, Ng, dir, g);
-    if (f <= 0.0) {
-        return 0.0;
-    }
-    return f * traceShadow(origin, dir, tMin, tMax);
+/// Direct-light shadow visibility with ray bias. Terminator/bump handling lives per lobe inside
+/// shared `evalBSDF` (Cycles bump_shadowing + maybe_ensure_valid_specular_reflection with meshN/Ng,
+/// matching the path-traced NEE sites), never as an outer multiplier on shadow visibility.
+float traceDirectShadow(float3 origin, float3 dir, float tMin, float tMax) {
+    return traceShadow(origin, dir, tMin, tMax);
 }
 
 /// Evaluate incoming radiance from a single light source.
@@ -285,7 +273,7 @@ float3 evalLightWi(GpuLight light, float3 worldPos, out float3 wi) {
 /// Visibility is evaluated per sample to preserve soft-shadow penumbra quality.
 /// Lo = ∫ f(wo,wi) · L · cos_i · cos_l / r² dA   (L = light.color·intensity [cd/m²], the scene's photometric scale)
 float3 shadeRectLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 wo,
-                      float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias, bool exiting) {
+                      float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias, bool exiting, float3 meshN) {
     const float3 Ln = normalize(light.direction); // emitter normal (toward scene)
 
     // Orthonormal tangent frame on the emitter plane: the canonical frame built
@@ -322,9 +310,9 @@ float3 shadeRectLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 w
             if (cosL <= 0.0) continue;
             const float3 directionOrigin = dot(N, wi) >= 0.0 ? shadowOrigin : worldPos - N * shadowBias;
             const float tMax = max(dist - shadowBias, shadowBias * 2.0);
-            const float vis = traceShadowTerminator(directionOrigin, wi, shadowBias, tMax, N, Ng);
+            const float vis = traceDirectShadow(directionOrigin, wi, shadowBias, tMax);
             if (vis <= 0.0) continue;
-            acc += evalBSDF(mat, wo, wi, N, T, B, N, T, B, exiting)
+            acc += evalBSDF(mat, wo, wi, N, T, B, N, T, B, exiting, false, -1, meshN, Ng)
                  * (light.intensity * abs(NdotL) * cosL * dA * vis / distSq);
         }
     }
@@ -334,10 +322,10 @@ float3 shadeRectLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 w
 /// Full direct-lighting contribution of one light, including shadow + BSDF.
 /// Rect lights use area integration; point/spot/directional use the point form.
 float3 shadeOneLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 wo,
-                     float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias, bool exiting) {
+                     float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias, bool exiting, float3 meshN) {
     const uint lt = asuint(light.typeF);
     if (lt == kLightRect) {
-        return shadeRectLight(light, mat, worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, exiting);
+        return shadeRectLight(light, mat, worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, exiting, meshN);
     }
 
     float3 wi;
@@ -349,9 +337,9 @@ float3 shadeOneLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 wo
     const float tMax = (lt == kLightDirectional)
         ? 1e16
         : max(length(light.position - worldPos) - light.halfWidth - shadowBias, shadowBias * 2.0);
-    const float vis = traceShadowTerminator(directionOrigin, wi, shadowBias, tMax, N, Ng);
+    const float vis = traceDirectShadow(directionOrigin, wi, shadowBias, tMax);
     if (vis <= 0.0) return 0..xxx;
-    return evalBSDF(mat, wo, wi, N, T, B, N, T, B, exiting) * Li * abs(NdotL) * vis;
+    return evalBSDF(mat, wo, wi, N, T, B, N, T, B, exiting, false, -1, meshN, Ng) * Li * abs(NdotL) * vis;
 }
 
 struct RayHitData {
@@ -461,8 +449,8 @@ RayHitData tracePrimaryOpaqueHit(float3 originWs, float3 directionWs, float tMin
 float3 shadeHitRadianceWithWo(RayHitData hit, float3 wo, float shadowBias) {
     const GpuMaterial mat = materials[hit.materialIdx];
     const float3 N = normalize(hit.normal);
-    // True geometric (facet) normal from screen-space derivatives of world position,
-    // for Chiang terminator handling (the interpolated N is the shading normal).
+    // True geometric (facet) normal from screen-space derivatives of world position
+    // (passed to shared BSDF alongside smooth mesh normal N as meshN = N here).
     const float3 Ng = normalize(cross(ddx(hit.worldPos), ddy(hit.worldPos)));
     wo = normalize(wo);
     // The frame of the anisotropy: the texture tangent in the plane of the normal, as
@@ -481,7 +469,7 @@ float3 shadeHitRadianceWithWo(RayHitData hit, float3 wo, float shadowBias) {
         if (skipSynthesizedEmissiveLights && i >= lensParams.analyticLightCount) {
             continue;
         }
-        directLo += shadeOneLight(lights[i], mat, hit.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !hit.frontFace);
+        directLo += shadeOneLight(lights[i], mat, hit.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !hit.frontFace, N);
     }
 
     // Indirect lighting is supplied by the RT-GI compute stage; the forward pass emits
@@ -666,6 +654,8 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
     if (mat.textureIndices4.w != kNoTexture) {
         mat.fuzzColorWeight.w = saturate(t_bindless[NonUniformResourceIndex(mat.textureIndices4.w)].SampleLevel(input.uv, 0.0).r);
     }
+    // Unperturbed smooth mesh normal before normal mapping (Cycles sd->N for bump handling).
+    const float3 meshN = N;
     if (normalTex != kNoTexture) {
         // Tangent-space normal map → world space using the TBN frame.
         // glTF/OpenGL convention: +Y. Reconstruct Z for robustness against JPG artifacts.
@@ -786,13 +776,13 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
                 const uint i = tileLightIndices[tileId * kMaxLightsPerTile + j];
                 if (i >= lightCount) continue;
                 if (skipSynthesizedEmissiveLights && i >= lensParams.analyticLightCount) continue;
-                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace);
+                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace, meshN);
             }
         } else {
             // Fallback: evaluate all lights (used when light culler hasn't run).
             for (uint i = 0; i < lightCount; ++i) {
                 if (skipSynthesizedEmissiveLights && i >= lensParams.analyticLightCount) continue;
-                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace);
+                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace, meshN);
             }
         }
         // Indirect lighting (diffuse/specular/env bounce) is supplied entirely by the

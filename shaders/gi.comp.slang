@@ -18,7 +18,7 @@ import common;          // GpuMaterial, GpuVertex, GpuInstance, GpuEmissiveTrian
 import math;            // buildTBN, randFloat
 import rng;             // composeRngSeed
 import bsdf;            // evalBSDF / pdfBSDF / sampleBSDF + BSDFSample (resolves to Theia's bsdf.slang)
-import bsdf_shared;     // shadowTerminatorFactor / terminatorSmoothPosition
+import bsdf_shared;     // shared OpenPBR / bump-terminator helpers
 import env_sample;      // evalEnvImportancePdfDir
 import path_integrator; // ITracer, SurfaceHit, PathState, EnvNeeSample, evalEnvNEESample, integrateSurface, sampleEnvMapLatLong
 import haze;            // distance haze of the scene: optical depth and composite (shaders/haze.slang)
@@ -580,6 +580,7 @@ void shadeBulkSssExit<T : ITracer>(inout PathState state, inout float3 origin, i
     surf.position  = h.worldPos;
     surf.shadowPos = h.worldPos;
     surf.normal    = N;
+    surf.meshNormal = N;
     surf.geoNormal = geoN;
     surf.backface  = false;
     surf.T = tangent; surf.B = bitangent;
@@ -866,8 +867,9 @@ SurfaceHit makeSurfaceHit(GiHit h, float3 wo, float coneUvFootprint = 0.0) {
 
     SurfaceHit surf;
     surf.position  = h.worldPos;
-    surf.shadowPos = h.worldPos; // == position (Chiang factor-only terminator scheme; see bsdf_shared.slang)
+    surf.shadowPos = h.worldPos; // == position (per-lobe bump/terminator handling inside bsdf.slang)
     surf.normal    = f.normal;
+    surf.meshNormal = f.meshNormal;
     surf.geoNormal = f.geoNormal;
     surf.backface  = f.backface;
     surf.T = f.T; surf.B = f.B;
@@ -911,13 +913,15 @@ RestirSampleEval evalReservoirSample(SurfaceHit surf, uint lightIdx,
         if (cosI <= 0.0) return e;
         float3 Le = sampleEnvMapLatLong(t_envMap, s_env, wi, lensParams.environmentRotation) * envLuminanceScale;
         float3 bsdf = evalBSDF(surf.mat, surf.wo, wi,
-            surf.normal, surf.T, surf.B, surf.coatN, surf.coatT, surf.coatB, surf.backface);
+            surf.normal, surf.T, surf.B, surf.coatN, surf.coatT, surf.coatB, surf.backface,
+            false, -1, surf.meshNormal, surf.geoNormal);
         // MIS: envPdf from the importance CDF; bsdfPdf from the BSDF model.
         float envPdf = evalEnvImportancePdfDir(envMarginalCdf, envConditionalCdf,
                                                 envImportanceWidth, envImportanceHeight,
                                                 environmentDirectionFromWorld(wi, lensParams.environmentRotation));
         float bsdfPdf = pdfBSDF(surf.mat, surf.wo, wi,
-            surf.normal, surf.T, surf.B, surf.coatN, surf.coatT, surf.coatB, surf.backface);
+            surf.normal, surf.T, surf.B, surf.coatN, surf.coatT, surf.coatB, surf.backface,
+            surf.meshNormal, surf.geoNormal);
         float misW = envPdf / max(envPdf + bsdfPdf, 1.0e-6);
         e.Le = Le;
         e.bsdfCos = bsdf * cosI;
@@ -945,7 +949,8 @@ RestirSampleEval evalReservoirSample(SurfaceHit surf, uint lightIdx,
         return e;
     }
     float3 bsdf = evalBSDF(surf.mat, surf.wo, wi,
-        surf.normal, surf.T, surf.B, surf.coatN, surf.coatT, surf.coatB, surf.backface);
+        surf.normal, surf.T, surf.B, surf.coatN, surf.coatT, surf.coatB, surf.backface,
+        false, -1, surf.meshNormal, surf.geoNormal);
     e.Le      = Le;
     e.bsdfCos = bsdf * cosI;
     e.dist2   = dist2;
@@ -1325,32 +1330,33 @@ float4 restirDiDirect(SurfaceHit primary, uint2 px, inout RngState rng) {
         // (lightIdx == kReservoirEnv) the ray goes to infinity (kInf); for emissive
         // triangles it goes to the stored sample point.
         TheiaTracer tracer;
-        float gTerm;
-        float fTerm = shadowTerminatorFactor(primary.normal, primary.geoNormal, fe.wi, gTerm);
-        if (fTerm > 0.0) {
+        // fe.bsdfCos was evaluated via evalReservoirSample with surf.meshNormal (effective BSDF
+        // already carries per-lobe Cycles M_c; never apply a second terminator scalar here).
+        {
             float3 shadowOrigin = surfaceShadowOrigin(primary, fe.wi);
             float shadowTMax;
-            float misW = 1.0; // MIS weight (1.0 for emissive — no competing BSDF technique at primary)
+            float misW = 1.0; // MIS weight (1.0 for emissive - no competing BSDF technique at primary)
             if (r.lightIdx == kReservoirEnv) {
                 shadowTMax = kInf;  // env is at infinity
                 // GI2.6: balance heuristic MIS with the BSDF continuation path (which also
                 // reaches env when its bounce ray escapes). The misW was already folded into
                 // p_hat during evalReservoirSample; apply it again here as a contribution
                 // multiplier (the luminance in p_hat cancels in W, leaving the RGB misW
-                // factor to be applied explicitly — standard ReSTIR DI §5.2 formulation).
+                // factor to be applied explicitly - standard ReSTIR DI §5.2 formulation).
                 float envPdf = evalEnvImportancePdfDir(envMarginalCdf, envConditionalCdf,
                                                         envImportanceWidth, envImportanceHeight,
                                                         environmentDirectionFromWorld(fe.wi, lensParams.environmentRotation));
                 float bsdfPdf = pdfBSDF(primary.mat, primary.wo, fe.wi,
                     primary.normal, primary.T, primary.B,
-                    primary.coatN, primary.coatT, primary.coatB, primary.backface);
+                    primary.coatN, primary.coatT, primary.coatB, primary.backface,
+                    primary.meshNormal, primary.geoNormal);
                 misW = envPdf / max(envPdf + bsdfPdf, 1.0e-6);
             } else {
                 shadowTMax = surfaceShadowTMax(primary, fe.wi, fe.dist);
             }
             const float visibility = tracer.traceTransmittance(shadowOrigin, fe.wi, shadowTMax);
             if (visibility > 0.0) {
-                contribution = fe.Le * fe.bsdfCos * r.W * fTerm * misW * visibility;
+                contribution = fe.Le * fe.bsdfCos * r.W * misW * visibility;
             }
         }
     } else {
@@ -1487,7 +1493,8 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
 
         // --- Primary BSDF continuation (env/emissive direct handled per scene type above) ---
         BSDFSample bs = sampleBSDF(primary.mat, primary.wo,
-            primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface, state.seed);
+            primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface,
+            state.seed, false, primary.meshNormal, primary.geoNormal);
         if (bs.pdf <= 0.0 || maxComp(bs.weight) <= 0.0 || !all(isfinite(bs.weight))) {
             return false;
         }
@@ -1499,19 +1506,9 @@ bool estimateGiSampleCore(SurfaceHit primary, RngState seed, float adaptiveClamp
             // Gap B: the primary's sampled-lobe alpha feeds the first pair test.
             state.sampledAlphaPrev = bs.lobeAlpha;
         }
-        // Shadow-terminator consistency at the primary vertex on NON-TRANSMIT
-        // continuations (mirrors integrateSurface and the reference's
-        // `if (label & LABEL_TRANSMIT) {} else if (...)`, fd544 bsdf.h:305-323).
-        float gPrim = 1.0;
-        float fPrim = 1.0;
-        if (bs.lobeType != 2u) {
-            fPrim = shadowTerminatorFactor(primary.normal, primary.geoNormal,
-                                           normalize(bs.direction), gPrim);
-            if (fPrim <= 0.0) {
-                state.terminated = true; // sampled direction self-shadowed by the microstructure
-            }
-        }
-        state.throughput = bs.weight * fPrim;
+        // Per-lobe Cycles bump/terminator M_c is already inside bs.weight via evalBSDF
+        // (mirrors integrateSurface); no outer Chiang multiplier.
+        state.throughput = bs.weight;
         state.specularBounce = bs.isDelta;
         state.lastBsdfPdf = bs.isDelta ? 1.0e30 : bs.pdf;
         state.lastLobeType = bs.lobeType;
@@ -2131,15 +2128,12 @@ bool tryReconnectionShift(SurfaceHit primary, PathReservoir neighbor, float adap
 
     // Target-side primary-edge weight (the walk's own convention: f·cos/pdf × terminator).
     const float pdfY1 = max(pdfBSDF(primary.mat, primary.wo, wp,
-        primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface), 1.0e-10);
+        primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface,
+        primary.meshNormal, primary.geoNormal), 1.0e-10);
     const float3 f1 = evalBSDF(primary.mat, primary.wo, wp,
-        primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface);
-    float gPrim1;
-    const float fTerm1 = shadowTerminatorFactor(primary.normal, primary.geoNormal, wp, gPrim1);
-    if (fTerm1 <= 0.0) {
-        return false;
-    }
-    const float3 w1 = f1 * max(dot(wp, primary.normal), 0.0) * (fTerm1 / pdfY1);
+        primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface,
+        false, -1, primary.meshNormal, primary.geoNormal);
+    const float3 w1 = f1 * max(dot(wp, primary.normal), 0.0) / pdfY1;
 
     // x_k's vertex terms under the NEW incoming direction (the stored NEE raw factors
     // are direction-independent by construction; env MIS is recomputed).
@@ -2157,16 +2151,19 @@ bool tryReconnectionShift(SurfaceHit primary, PathReservoir neighbor, float adap
     float3 vertexCont = 0.0.xxx;  // k < d term (path continues past x_k)
     if (rec.tri.valid != 0u) {
         const float3 fTri = evalBSDF(surfK.mat, woK, rec.tri.wi,
-            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
+            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+            false, -1, surfK.meshNormal, surfK.geoNormal);
         vertexNee += fTri * rec.tri.raw;
     }
     if (rec.env.valid != 0u) {
         const float3 fEnv = evalBSDF(surfK.mat, woK, rec.env.wi,
-            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
+            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+            false, -1, surfK.meshNormal, surfK.geoNormal);
         float misW = 1.0;
         if (envImportanceWidth > 0u && envImportanceHeight > 0u) {
             const float bsdfPdfK = pdfBSDF(surfK.mat, woK, rec.env.wi,
-                surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
+                surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+                surfK.meshNormal, surfK.geoNormal);
             misW = rec.env.srcPdf / max(rec.env.srcPdf + bsdfPdfK, 1.0e-6);
         }
         vertexNee += fEnv * rec.env.raw * misW;
@@ -2176,16 +2173,12 @@ bool tryReconnectionShift(SurfaceHit primary, PathReservoir neighbor, float adap
     // the one-sample-MIS mixture — re-evaluating with the raw BSDF pdf would skew
     // the reconnection Jacobian and the suffix-weight MIS).
     const float pdfYk = max(pdfBSDF(surfK.mat, woK, rec.omegaK,
-        surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface), 1.0e-10);
+        surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+        surfK.meshNormal, surfK.geoNormal), 1.0e-10);
     const float3 fK = evalBSDF(surfK.mat, woK, rec.omegaK,
-        surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
-    float gContK = 1.0;
-    const float fTermK = (rec.flags & 0x40u) != 0u ? 1.0
-        : shadowTerminatorFactor(surfK.normal, surfK.geoNormal, rec.omegaK, gContK);
-    if (fTermK <= 0.0) {
-        return false;
-    }
-    const float3 w2 = fK * max(dot(rec.omegaK, surfK.normal), 0.0) * (fTermK / pdfYk);
+        surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+        false, -1, surfK.meshNormal, surfK.geoNormal);
+    const float3 w2 = fK * max(dot(rec.omegaK, surfK.normal), 0.0) / pdfYk;
     vertexCont += w2 * rec.suffixRadiance;
 
     // GRIS reconnection Jacobian (Eq. 2, k = 2): target/source path-density ratio in the
@@ -2291,17 +2284,11 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
         // Target-side weight of this hop, evaluated at its ORIGIN surface toward hopDir_j.
         const float pdfY_j = max(pdfBSDF(hopFrom.mat, hopFrom.wo, hopDir_j,
             hopFrom.normal, hopFrom.T, hopFrom.B, hopFrom.coatN, hopFrom.coatT, hopFrom.coatB,
-            hopFrom.backface), 1.0e-10);
+            hopFrom.backface, hopFrom.meshNormal, hopFrom.geoNormal), 1.0e-10);
         const float3 f_j = evalBSDF(hopFrom.mat, hopFrom.wo, hopDir_j,
             hopFrom.normal, hopFrom.T, hopFrom.B, hopFrom.coatN, hopFrom.coatT, hopFrom.coatB,
-            hopFrom.backface);
-        float gHop_j = 1.0;
-        const float fTerm_j = (rec.flags & (0x100u << j)) != 0u ? 1.0
-            : shadowTerminatorFactor(hopFrom.normal, hopFrom.geoNormal, hopDir_j, gHop_j);
-        if (fTerm_j <= 0.0) {
-            return false;
-        }
-        wHop *= f_j * max(dot(hopDir_j, hopFrom.normal), 0.0) * (fTerm_j / pdfY_j);
+            hopFrom.backface, false, -1, hopFrom.meshNormal, hopFrom.geoNormal);
+        wHop *= f_j * max(dot(hopDir_j, hopFrom.normal), 0.0) / pdfY_j;
         // Telescoping terms for THIS hop: destination geometry over source density.
         jacHopNum *= pdfY_j * (max(dot(hj.shadingNormal, -hopDir_j), 0.0) / max(dHop_j, 1.0e-12));
         jacHopDen *= rec.hopPdf[j] * rec.hopGSource[j];
@@ -2367,15 +2354,12 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
 
     // ── Target-side reconnection-edge weight at x'_2 (direction ω_2 → x_k). ──
     const float pdfY2 = max(pdfBSDF(surf2.mat, surf2.wo, wp,
-        surf2.normal, surf2.T, surf2.B, surf2.coatN, surf2.coatT, surf2.coatB, surf2.backface), 1.0e-10);
+        surf2.normal, surf2.T, surf2.B, surf2.coatN, surf2.coatT, surf2.coatB, surf2.backface,
+        surf2.meshNormal, surf2.geoNormal), 1.0e-10);
     const float3 f2 = evalBSDF(surf2.mat, surf2.wo, wp,
-        surf2.normal, surf2.T, surf2.B, surf2.coatN, surf2.coatT, surf2.coatB, surf2.backface);
-    float gPrim2;
-    const float fTerm2 = shadowTerminatorFactor(surf2.normal, surf2.geoNormal, wp, gPrim2);
-    if (fTerm2 <= 0.0) {
-        return false;
-    }
-    const float3 wEdge = f2 * max(dot(wp, surf2.normal), 0.0) * (fTerm2 / pdfY2);
+        surf2.normal, surf2.T, surf2.B, surf2.coatN, surf2.coatT, surf2.coatB, surf2.backface,
+        false, -1, surf2.meshNormal, surf2.geoNormal);
+    const float3 wEdge = f2 * max(dot(wp, surf2.normal), 0.0) / pdfY2;
 
     // ── x_k's vertex sum (NEE + continuation) — identical to k=2, split by technique. ──
     // As in tryReconnectionShift: a path ending at x_k (k = d, the NEE events) carries no
@@ -2385,16 +2369,19 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
     float3 vertexCont = 0.0.xxx;
     if (rec.tri.valid != 0u) {
         const float3 fTri = evalBSDF(surfK.mat, woK, rec.tri.wi,
-            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
+            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+            false, -1, surfK.meshNormal, surfK.geoNormal);
         vertexNee += fTri * rec.tri.raw;
     }
     if (rec.env.valid != 0u) {
         const float3 fEnv = evalBSDF(surfK.mat, woK, rec.env.wi,
-            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
+            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+            false, -1, surfK.meshNormal, surfK.geoNormal);
         float misW = 1.0;
         if (envImportanceWidth > 0u && envImportanceHeight > 0u) {
             const float bsdfPdfK = pdfBSDF(surfK.mat, woK, rec.env.wi,
-                surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
+                surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+                surfK.meshNormal, surfK.geoNormal);
             misW = rec.env.srcPdf / max(rec.env.srcPdf + bsdfPdfK, 1.0e-6);
         }
         vertexNee += fEnv * rec.env.raw * misW;
@@ -2403,16 +2390,12 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
     // the one-sample-MIS mixture — re-evaluating with the raw BSDF pdf would skew
     // the reconnection Jacobian and the suffix-weight MIS).
     const float pdfYk = max(pdfBSDF(surfK.mat, woK, rec.omegaK,
-        surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface), 1.0e-10);
+        surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+        surfK.meshNormal, surfK.geoNormal), 1.0e-10);
     const float3 fK = evalBSDF(surfK.mat, woK, rec.omegaK,
-        surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
-    float gContK = 1.0;
-    const float fTermK = (rec.flags & 0x40u) != 0u ? 1.0
-        : shadowTerminatorFactor(surfK.normal, surfK.geoNormal, rec.omegaK, gContK);
-    if (fTermK <= 0.0) {
-        return false;
-    }
-    const float3 wCont = fK * max(dot(rec.omegaK, surfK.normal), 0.0) * (fTermK / pdfYk);
+        surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+        false, -1, surfK.meshNormal, surfK.geoNormal);
+    const float3 wCont = fK * max(dot(rec.omegaK, surfK.normal), 0.0) / pdfYk;
     vertexCont += wCont * rec.suffixRadiance;
 
     // ── GRIS telescoping Jacobian (Eq. 2, k=3): target/source ratio over hop + edge + cont. ──
@@ -2495,30 +2478,30 @@ bool tryForcedNEEReconnection(SurfaceHit primary, PathReservoir neighbor, float 
 
     // Target-side primary-edge weight.
     const float pdfY1 = max(pdfBSDF(primary.mat, primary.wo, wp,
-        primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface), 1.0e-10);
+        primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface,
+        primary.meshNormal, primary.geoNormal), 1.0e-10);
     const float3 f1 = evalBSDF(primary.mat, primary.wo, wp,
-        primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface);
-    float gPrim1;
-    const float fTerm1 = shadowTerminatorFactor(primary.normal, primary.geoNormal, wp, gPrim1);
-    if (fTerm1 <= 0.0) {
-        return false;
-    }
-    const float3 w1 = f1 * max(dot(wp, primary.normal), 0.0) * (fTerm1 / pdfY1);
+        primary.normal, primary.T, primary.B, primary.coatN, primary.coatT, primary.coatB, primary.backface,
+        false, -1, primary.meshNormal, primary.geoNormal);
+    const float3 w1 = f1 * max(dot(wp, primary.normal), 0.0) / pdfY1;
 
     // NEE vertex sum at x_k (no suffix continuation).
     float3 vertexSum = 0.0.xxx;
     if (rec.tri.valid != 0u) {
         const float3 fTri = evalBSDF(surfK.mat, woK, rec.tri.wi,
-            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
+            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+            false, -1, surfK.meshNormal, surfK.geoNormal);
         vertexSum += fTri * rec.tri.raw;
     }
     if (rec.env.valid != 0u) {
         const float3 fEnv = evalBSDF(surfK.mat, woK, rec.env.wi,
-            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
+            surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+            false, -1, surfK.meshNormal, surfK.geoNormal);
         float misW = 1.0;
         if (envImportanceWidth > 0u && envImportanceHeight > 0u) {
             const float bsdfPdfK = pdfBSDF(surfK.mat, woK, rec.env.wi,
-                surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface);
+                surfK.normal, surfK.T, surfK.B, surfK.coatN, surfK.coatT, surfK.coatB, surfK.backface,
+                surfK.meshNormal, surfK.geoNormal);
             misW = rec.env.srcPdf / max(rec.env.srcPdf + bsdfPdfK, 1.0e-6);
         }
         vertexSum += fEnv * rec.env.raw * misW;

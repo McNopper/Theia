@@ -278,7 +278,7 @@ A change must not regress these numbers.
 | GI pass time on `cornell_classic`, 64 frames | 1.51 ms at 320p, 31.1 ms at 1080p | `THEIA_PASS_TIMING=1`, after the replay stream compaction (before: 1.42 ms and 34.9 ms) |
 | Wavefront GI experiment | about 2× the cost of the single-kernel GI pass | 320p and 1080p |
 | Parity budget | 320×240, Hyperion 256 spp, Theia 256 frames; thresholds 120 / 250 / 0.6 / 0.8 | `Harmonia/tools/validation_manifest.toml` |
-| Current manifest result | 15/15 pass with unchanged limits; `shaderball_transmission` mean 67.028, Rel-MSE 193.5173, SSIM 0.8479, histogram 0.9109 | Consolidated glossy-base candidate; budget acceptance, not a zero-variance claim |
+| Current manifest result | 15/15 pass with unchanged limits; `shaderball_transmission` mean 43.336, Rel-MSE 29.7337, SSIM 0.879, histogram 0.9685 (measured 2026-12-26 on integration working tree; prior 67.028 / 193.5173 / 0.8479 / 0.9109 superseded on this tree) | Budget acceptance with unchanged thresholds, not a zero-variance claim |
 | Dielectrics convergence control | 256→1024 default mean 85.635→70.581, Rel-MSE 46.613→23.496, SSIM .8707→.9160; classic 1024 mean 73.174 / Rel-MSE 28.353; Hyperion 256-vs-1024 self-noise mean 69.806 | Heavy-tail/noise-dominated residual; default's central signed residual is near zero and classic is darker, so no ReSTIR change is justified |
 | Noise envelope on the hybrid fixtures | Hyperion against itself: mean difference 2342 at 256 spp and 1459 at 4096 spp, against a threshold of 120 | `tools/qualify_gap_c.py`, `tools/qualify_k4.py`, `tools/exercise_bias_mode.py`; these fixtures use the noise-envelope criterion |
 

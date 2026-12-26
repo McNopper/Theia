@@ -72,7 +72,8 @@ void aovMain(uint3 tid : SV_DispatchThreadID) {
     state.rec = makeEmptyReconnectionCapture();
     // The parallel decomposition: shared tagging writes state.aov; the walk is unchanged.
     state.aov = aovEmpty();
-    state.aovComponent = 0u;
+    state.aovPassDiffuse = float3(1.0, 0.0, 0.0);
+    state.aovPassGlossy = 0.0.xxx;
     state.aovEnabled = 1u;
 
     const bool envEnabled = (hasEnvMap != 0u);
@@ -128,7 +129,7 @@ void aovMain(uint3 tid : SV_DispatchThreadID) {
                 if (depth == 0u) {
                     state.aov.environment += contrib;
                 } else {
-                    aovAccumLightHit(state.aov, state.aovComponent, depth, contrib);
+                    aovAccumLightHitW(state.aov, state.aovPassDiffuse, state.aovPassGlossy, depth, contrib);
                 }
             }
             break;
