@@ -27,11 +27,10 @@ which metric catches which failure) belongs to Harmonia:
 
 ## At a glance
 
-- Current release: v1.2.1-pre-alpha (2026-12-19), with Harmonia pinned to
-  v1.2.1-pre-alpha and Aether to its family commit. It fixes the reported regressions
-  (the black dragon, the fractional-material compositor routing, the torn cutout chips)
-  and regenerates both 30-scene galleries and the four Shader Playground views;
-  v1.2.0-pre-alpha (2026-12-18) carries the shared BSDF fix chain.
+- Current release: v1.2.3-pre-alpha (2026-12-26), with Harmonia pinned to
+  v1.2.3-pre-alpha and Aether to v1.2.3-pre-alpha. It consumes the shared effective
+  bump/terminator BSDF and per-channel AOV pass weights and regenerates all 36 README
+  screenshots at the release budgets; previous releases are listed below.
 - The consolidated OpenPBR rendering-code checkpoint is the pinned Harmonia release
   (`836ae2d6484f256eb12b4950934d5a1cff68ab47` at v1.2.0-pre-alpha; the v1.2.1-pre-alpha pin
   moves it only by the shared presence roll, a sampling-gate change, not BSDF semantics);
@@ -333,6 +332,19 @@ are pushed together with the release commits.
 ## Baseline
 
 The release history, newest first.
+
+### v1.2.3-pre-alpha (2026-12-26)
+
+- Consumes Harmonia v1.2.3-pre-alpha and Aether v1.2.3-pre-alpha (pins bumped in the release
+  commit). Shares Harmonia's Cycles-aligned effective BSDF (`meshNormal`/`geoNormal`) across
+  GI NEE, reservoir/reconnection/shift weights, SSS exits and forward raster shadows;
+  per-channel diffuse/glossy AOV pass weights in `gi_aov.comp.slang`.
+- Release gate (validation layers on): `ctest -E "FrameFixture" --output-on-failure -j 1`
+  106/106 passed, 0 failed, 0 skipped (509.09 s; the 15 long `FrameFixture` tests not run per
+  owner policy 2026-12-19). Parity manifest 15/15 pass with unchanged limits
+  (`shaderball_transmission` 43.336 / 29.7337 / 0.879 / 0.9685). Vulkan validation gate
+  60/60 clean. All 36 README PNGs regenerated at 1280x720, 256 frames, 0 Vulkan validation
+  hits; only 4 non-validation heap-budget app advisories on the Playground captures.
 
 ### v1.2.2-pre-alpha (2026-12-20)
 

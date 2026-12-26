@@ -1,8 +1,10 @@
-# Theia Unreleased integration candidate (2026-12-26) - local, untagged, not pushed
+# Theia v1.2.3-pre-alpha (2026-12-26) - prerelease
 
-Integration candidate consuming the local working-tree Harmonia candidate via
-`FETCHCONTENT_SOURCE_DIR_HARMONIA` override. Version and `FetchContent` pins remain at 1.2.2
-until upstream tags exist and a coordinated release commit moves them.
+Prerelease consuming **Harmonia v1.2.3-pre-alpha** and **Aether v1.2.3-pre-alpha** (both
+`FetchContent` `GIT_TAG` pins move in the release commit; slang-math `v1.0.0-pre-alpha`
+arrives via Harmonia). Project version is `1.2.3`. Local verification built against the
+local sibling checkouts via `FETCHCONTENT_SOURCE_DIR_*` overrides matching the tagged
+release commits.
 
 ## Changes
 - Adapts to Harmonia's per-channel AOV pass weights (`shaders/gi_aov.comp.slang` carries
@@ -52,12 +54,13 @@ until upstream tags exist and a coordinated release commit moves them.
   all exit 0. `.github/workflows/build.yml` is unchanged in content (worktree CRLF restored from
   index after local LF yamllint run; zero git diff).
 - Linux CI cross-check in WSL2 Ubuntu: Linux `cppcheck` CI and `ruff` CI legs **PASS** on
-  Theia's sources. Theia's full Linux configure/build did **not** run to completion locally:
-  the host WSL2 service began dropping sessions and returning Wsl/Service/E_UNEXPECTED on
-  all session creation (even `-u root --shell-type none`) before Theia's clean Linux configure
-  could run; WSL was deliberately not restarted because containers are running inside it.
-  Full Linux build verification is left to hosted `ubuntu-26.04` CI (or a local retry after a
-  user-initiated WSL restart) and is **not claimed green here**.
+  Theia's sources. Theia's full Linux build did **not** run to completion in local WSL: host
+  WSL2 VM sessions kept dropping under heavy `slangc` memory pressure (journal: `init.scope`
+  14.9 GB RAM plus 3.9 GB swap peak, global OOM kill of `slangc`, systemd scope SIGKILL and
+  Wsl/Service/E_UNEXPECTED during recovery; no Docker containers were running). Full Linux
+  build verification runs on hosted `ubuntu-26.04` CI on this release commit, and the GitHub
+  Release is published only after hosted CI passes on Windows and Linux (not claimed green
+  from local WSL).
 
 # Theia v1.2.2-pre-alpha (2026-12-20) - prerelease
 
