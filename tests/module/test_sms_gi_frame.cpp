@@ -837,7 +837,7 @@ TEST_F(SmsGiFrameFixture, InitializationFailureCannotPublishInitializedOrReadySt
 
 // Bounded completion (GiPass::Config::smsFrameDeadlineSeconds): the SMS handshake waits
 // on GPU-written queue counters, and a lost counter write (the GI-kernel codegen cliff,
-// Theia/PLAN.md known limitation 9) would otherwise hang a logical frame forever. A tiny
+// Theia/PLAN.md codegen-cliff entry) would otherwise hang a logical frame forever. A tiny
 // deadline proves the fail-closed path: the frame must be FAILED at the first poll, and a
 // continuation must refuse to grind past the deadline.
 class SmsDeadlineFrameFixture : public SmsGiFrameFixture {

@@ -74,7 +74,7 @@ the architecture itself changes. How to read it:
 - `within_layer: deny`: an include between two modules of the same layer must be declared with an
   `allow` line, even though the modules share a layer. Nothing is allowed by default.
 - `cycles: true`: include cycles are detected at file level.
-- `header_size: error`: a file with more than 1000 lines fails the check.
+- `header_size: error`: a file with 1000 lines or more fails the check.
 - `smells: report`: the refactoring smell proxies (large module, hub, mutual pair, orphan) are
   reported and never fail the check.
 - `layer` declares the stack, bottom first. An `allow` edge from a lower to a higher layer is a
@@ -174,7 +174,7 @@ Two facts explain edges that look surprising at first:
   in the contract, then used.
 - New code goes into the module that owns the data or the pass. A new module is declared in the
   contract together with its layer.
-- A file with more than 1000 lines is split along a responsibility. `Application.cpp` was split
+- A file with 1000 lines or more is split along a responsibility. `Application.cpp` was split
   when the GI dispatch and the async-compute submission moved to `ApplicationCompute.cpp`, again
   when the input handling moved to `ApplicationInput.cpp`, and `ForwardRenderer.cpp` when the
   pipeline creation moved to

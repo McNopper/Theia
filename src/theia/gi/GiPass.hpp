@@ -70,7 +70,7 @@ class GiPass {
         bool smsSpatialReuse = false; ///< Opt-in (--sms-mode reuse): qualified C1/C2/C3 + 2d.2 controls; default local.
         /// Bounded completion for one logical SMS frame (fail closed, never grind). The
         /// SMS handshake waits on GPU-written queue counters; a lost counter write (the
-        /// GI-kernel codegen cliff - Theia/PLAN.md known limitation 9) would otherwise hang
+        /// GI-kernel codegen cliff - Theia/PLAN.md codegen-cliff entry) would otherwise hang
         /// the frame forever. A frame that exceeds this deadline is FAILED with the queue
         /// diagnostics dumped. Headroom: the heaviest measured frame is ~2 s (SMS fixtures,
         /// >512 continuations); 60 s is ~30x that and hundreds of times a normal frame.

@@ -1,6 +1,6 @@
 // Light-path AOV contracts (LIGHT_PATH_AOV_DESIGN.md, v1): the AOV is an opt-in SECOND
 // dispatch of the combined gi.comp.slang + gi_aov.comp.slang module (Theia-local custom
-// command - the production kernel's compile inputs stay untouched, known limitation 9).
+// command - the production kernel's compile inputs stay untouched, Theia/PLAN.md codegen-cliff entry).
 // The buckets are the shared `AovBuckets` decomposition (Harmonia/shaders/aov_types.slang):
 // 8 float4 per pixel, RGB in .xyz, indexed pixel*8 + bucket, on their own descriptor set.
 // These are source-contract tests in the established style (compare the shader sources);
@@ -118,7 +118,7 @@ TEST(TheiaAovBucketContract, ConservationFlagRidesBucketZeroW) {
 TEST(TheiaAovModuleContract, OwnEntryDeclaresNoPushConstants) {
     // The AOV entry is compiled TOGETHER WITH gi.comp.slang as one module and reuses its
     // push-constant block. A second [[vk::push_constant]] here would break the combined
-    // module and perturb the production kernel's compile inputs (known limitation 9).
+    // module and perturb the production kernel's compile inputs (Theia/PLAN.md codegen-cliff entry).
     const std::string source = giAovSource();
     ASSERT_FALSE(source.empty());
     EXPECT_EQ(source.find("[[vk::push_constant]]"), std::string::npos);

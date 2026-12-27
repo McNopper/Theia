@@ -401,7 +401,7 @@ std::expected<bool, VkResult> GiPass::frameReady() const noexcept {
     }
     // Bounded completion (Config::smsFrameDeadlineSeconds): the handshake waits on
     // GPU-written queue counters, and a lost counter write (the GI-kernel codegen cliff,
-    // Theia/PLAN.md known limitation 9) would otherwise hang the frame forever. Fail
+    // Theia/PLAN.md codegen-cliff entry) would otherwise hang the frame forever. Fail
     // closed: dump the queue state and poison the frame instead of grinding.
     if (smsFrameExpired()) {
         reportSmsDiagnostics();

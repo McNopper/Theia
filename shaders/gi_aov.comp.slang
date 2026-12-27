@@ -1,8 +1,8 @@
 // gi_aov.comp.slang — the light-path AOV second dispatch (LIGHT_PATH_AOV_DESIGN.md, §Theia).
 //
 // Compiled TOGETHER WITH gi.comp.slang as one module (a Theia-local custom command); the
-// production kernel's compile inputs stay untouched (Theia/PLAN.md known limitation 9: any
-// codegen perturbation of gi.comp.slang can hang the driver's pipeline JIT). This entry runs
+// production kernel's compile inputs stay untouched (Theia/PLAN.md codegen-cliff entry: any
+// codegen perturbation of gi.comp.slang can stall the driver's pipeline JIT). This entry runs
 // a clean shared-estimator walk in Hyperion's per-vertex flow - `integrateSurface` at the
 // camera hit and at every continuation hit, with `PathState.aovEnabled` set so the shared
 // tagging fills `state.aov` - and accumulates the Cycles-compatible buckets into
