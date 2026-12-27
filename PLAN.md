@@ -31,10 +31,10 @@ which metric catches which failure) belongs to Harmonia:
   v1.2.3-pre-alpha and Aether to v1.2.3-pre-alpha. It consumes the shared effective
   bump/terminator BSDF and per-channel AOV pass weights and regenerates all 36 README
   screenshots at the release budgets; previous releases are listed below.
-- The consolidated OpenPBR rendering-code checkpoint is the pinned Harmonia release
-  (`836ae2d6484f256eb12b4950934d5a1cff68ab47` at v1.2.0-pre-alpha; the v1.2.1-pre-alpha pin
-  moves it only by the shared presence roll, a sampling-gate change, not BSDF semantics);
-  later documentation-only revisions do not change it.
+- The current rendering-code baseline is the pinned Harmonia release `v1.2.3-pre-alpha`
+  (`FetchContent` `GIT_TAG` in `CMakeLists.txt`; release commit `cd52598`, code commit `476a789`),
+  which includes per-closure Cycles bump/terminator `M_c` inside `evalBSDF`/`sampleBSDF` and
+  per-channel AOV pass weights on top of the earlier presence-roll and BSDF fix chain.
   Fresh ordinary-PT parity passes 15/15 scenes with unchanged limits. The coated thin-wall
   energy gate and the Adobe Eclair case-13 diagnostics were closed at v1.2.0-pre-alpha (the
   shared BSDF chain; the case-13 row matches the Cycles f93 parity target to 0.1% inside the
@@ -61,17 +61,19 @@ slang-math, Aether, Harmonia, Theia. Estimator work that touches both renderers 
 Tests: the long class — the 4096-frame SMS mirror integral and the multi-minute SMS/GI GPU
 fixtures in its derived scheduling budget — is **never run for a release or the default
 verification**: it runs only when really needed, i.e. when investigating a bug or similar
-(owner policy, 2026-12-19). The release gate is the targeted fast selection (the scene/cull/
-instance/struct tests) plus the shared Harmonia and Hyperion suites; a release records which
-class it ran.
+(owner policy, 2026-12-19). The release-time non-long selection recorded on v1.2.3-pre-alpha is `ctest -E "FrameFixture"`
+(106/106 on v1.2.3; 106 of 121 registered, including `test_tidy`, `test_arch` and the 5 AOV
+contract tests) with validation layers on, plus the shared Harmonia and Hyperion non-long
+selections. The 15 `FrameFixture` tests themselves are never part of any release gate, and a
+release records which selection it ran.
 
 ### Roadmap
 
 | Item | State | Notes |
 |------|-------|-------|
 | OpenPBR 1.1.2 units, keys and vector inputs in the shared material | Complete | The shared loader converts OpenPBR's lengths; the forward pass and the GI pass read the same 18 texture slots and an authored `geometry_normal` and `geometry_tangent`; `emission_as_light_source` is gone |
-| OpenPBR Shader Playground parity and sampling policy | In progress | The consolidated ordinary-PT manifest passes 15/15 with unchanged limits. The four clean native comparisons are Hyperion-versus-official evidence, not Theia-versus-official acceptance: Title SSIM/MAE 0.533562/22.713, MeetMAT 0.428180/23.733, top-down 0.500002/29.474 and scissors/mug 0.598235/24.562. The reported playground regressions are fixed and render-verified (v1.2.1-pre-alpha): fractional materials no longer route through the glass compositor, the shared presence roll (`rng.slang::presenceRoll`, one decision per surface point and sample) removed the torn cutout chips, and the dragon-class data defect (old metre-contract `transmission_depth`) is migrated in the repo assets; the four-view scene package needed no migration (its values are source-faithful against the Adobe `.mtlx` authoring). Remaining: the same-data Theia/Hyperion gap is raw 17.4 / blurred 14.2 against a 1.8 / 1.3 noise floor on scissors/mug (meetmat 14.1 / 6.3) — the pale veil/softness class that never worked in Theia (see known limitations). Official-scene alignment and default sampling-policy convergence remain open; no Theia-only transparent-shadow bias is adopted |
-| Per-frame bounds for skinned and morphed meshes | Post-release backlog | Restores frustum and occlusion culling for deforming meshes (see the known limitations). Moved out of the v1.2.2 release slice (2026-12-20): a culling behavior change is not "stable status quo" and its heavy fixture validation runs on demand only. Program ledger: external `AOV_NOOK_LOCALIZATION_20261218.md` section 33 (B3b) |
+| OpenPBR Shader Playground parity and sampling policy | In progress | The consolidated ordinary-PT manifest passes 15/15 with unchanged limits. The four clean native comparisons are Hyperion-versus-official evidence, not Theia-versus-official acceptance: Title SSIM/MAE 0.533562/22.713, MeetMAT 0.428180/23.733, top-down 0.500002/29.474 and scissors/mug 0.598235/24.562. The reported playground regressions are fixed and render-verified (v1.2.1-pre-alpha): fractional materials no longer route through the glass compositor, the shared presence roll (`rng.slang::presenceRoll`, one decision per surface point and sample) removed the torn cutout chips, and the dragon-class data defect (old metre-contract `transmission_depth`) is migrated in the repo assets; the four-view scene package needed no migration (its values are source-faithful against the Adobe `.mtlx` authoring). The veil/softness struct-layout defect was fixed on 2026-12-19 (scissors/mug raw/blurred gap dropped from 17.35/14.18 to 9.67/5.85 at that time; 17.4/14.2 is the pre-fix historical baseline, see the fixed row below). Official-scene alignment and default sampling-policy convergence remain open, along with a fresh post-v1.2.3 four-view cross-check after v1.2.3's `M_c` and AOV changes (tracked in the Post-v1.2.3 Playground cross-check row below); no Theia-only transparent-shadow bias is adopted |
+| Per-frame bounds for skinned and morphed meshes | Open backlog (deferred from v1.2.2 slice) | Restores frustum and occlusion culling for deforming meshes (see the known limitations). Moved out of the v1.2.2 release slice (2026-12-20): a culling behavior change is not "stable status quo" and its heavy fixture validation runs on demand only. Program ledger: external `AOV_NOOK_LOCALIZATION_20261218.md` section 33 (B3b) |
 | Per-vertex deformation in the motion vectors | Not started | Removes TAA ghosting on fast deformation in the window |
 | Temporal reuse of the path reservoir without recursion bias | Optional, not started | The only accepted way to give the path reservoir temporal memory: an unbiased form such as GRIS pairwise MIS with canonical-sample accounting. It would also remove the recursion bias of the direct-light reservoir's temporal merge. A plain streamed temporal merge is ruled out (see the baselines) |
 | Basic normalization in the direct-light reservoir merges | Optional, not started | Levels 0 and 1 of `THEIA_BIAS_CORRECTION` compute the `OFF` formula of RTXDI and level 2 adds its visibility test. RTXDI's `BASIC` normalization (`piSum`) and the source-side BSDF and facing term of `RAY_TRACED` are not implemented |
@@ -166,18 +168,16 @@ Decided and closed:
    ORM, opacity, weight, colour and emission maps and the two per-input maps, and honours an authored
    `geometry_normal` and `geometry_tangent`. The coat normal, tangent and coat tangent maps and the authored
    coat vectors are applied by the GI pass and by Hyperion only; no scene in the repositories authors them.
-9. The light-path AOV's Theia output is blocked on a **proven driver-JIT hang at pipeline
-   creation** (measured 2026-12-17/18, clean-room). Established mechanism: compiling
-   `gi.comp.slang` with the `GiPC` cbuffer field `restirPtEnabled` merely RENAMED to
-   `aovEnabled` - a change with zero semantic content (SPIR-V proves member 21 is never
-   loaded) - yields a byte-different module (6,563,324 vs 6,563,320 bytes at -O2), and
-   `vkCreateComputePipelines` on that module NEVER RETURNS: one CPU core spins inside the
-   NVIDIA driver's JIT (32.0.16.2147), the GPU stays idle, and the validation layer reports
-   nothing. The unrenamed module compiles in seconds. The documented `-O0`/default-level
-   hangs of this kernel (history above) are the same hang class. Every AOV construct was
-   individually exonerated by clean-room bisection - the cliff, not the feature, is the
-   defect: the megakernel's codegen is metastable under semantically-neutral perturbation,
-   and the driver JIT hangs on the wrong variant. **Hardening landed (2026-12-18, all
+9. Driver pipeline JIT is sensitive to semantically-neutral perturbations of the GI kernel's
+   codegen and set-0 descriptor layout (historical symptom on 2026-12-17: pipeline creation
+   appearing to hang; the 2026-12-18 bisection below measured slow JIT of ~301 s rather than a
+   true deadlock). **The light-path AOV itself has landed via the second-dispatch design** and
+   is not blocked today; what remains is this standing driver-JIT compile-time sensitivity plus
+   the fail-closed hardening. The historical trigger was compiling `gi.comp.slang` with the
+   `GiPC` cbuffer field `restirPtEnabled` renamed to `aovEnabled` (zero semantic change, member
+   21 never loaded in SPIR-V), which produced a byte-different module (6,563,324 vs 6,563,320
+   bytes at -O2) whose `vkCreateComputePipelines` stalled inside the NVIDIA driver JIT on this
+   machine. **Hardening landed (2026-12-18, all
    fail-closed)**: (a) `core/OneShot.hpp` - every timeline wait is bounded
    (`kCompletionWaitTimeoutNs`, 60 s) and `CommandPool::endOneShot` returns VK_TIMEOUT
    without quiescing on expiry; (b) `core/PipelineBinaryCache` - pipeline creation runs on
@@ -193,7 +193,7 @@ Decided and closed:
    contract. Lessons that invalidated earlier probes and must govern future kernel work:
    delete all `.spv` outputs before every bisect build, never filter a compile pipeline with
    `Select-Object -First` (it kills the process mid-run), and detect `[ PASSED ]`
-   explicitly - a fast exit is not a pass. Next actions: (a) file the driver/Slang report -
+   explicitly - a fast exit is not a pass. **Historical 2026-12-18 actions below (item (b) has since landed — see the Update immediately below):** (a) file the driver/Slang report -
    the two name-variant compiles of `gi.comp.slang` plus `vkCreateComputePipelines` hanging
    on the second are the reproduction; (b) land the AOV via the second-dispatch design that
    leaves the production megakernel's compile inputs untouched. The AOV feature itself is
@@ -221,7 +221,7 @@ Decided and closed:
    including the diagnostic kernel's JIT). Kernel codegen AND descriptor-layout shape are
    both JIT-sensitive on this driver - perturb neither in the production path.
 
-7. ~~The Shader Playground views render with a pale translucent veil and softer edges than
+10. ~~The Shader Playground views render with a pale translucent veil and softer edges than
    Hyperion on identical data.~~ **Resolved 2026-12-19** — it was never a shading difference but
    a struct-layout drift: the task shader's inline `GpuMaterial` copy lagged the shared
    definition (20 vs 25 fields), so its `materials[i]` reads mis-strided and the transparent
@@ -327,10 +327,13 @@ failure locally before pushing rather than using CI as the first build check.
 ### Releases
 
 Commits are made per repository and pushed only on request. Dependencies move in coordinated
-releases in the order slang-math, Aether, Harmonia, Theia. The release commit of Theia bumps the
-`FetchContent` pins in `CMakeLists.txt` and the project version. Every release is recorded in
-[Baseline](#baseline); `RELEASE_NOTES.md` holds the notes of the releases that have notes. Tags
-are pushed together with the release commits.
+releases in the order slang-math, Aether, Harmonia, then Hyperion and Theia. The release commit of
+Theia bumps the `FetchContent` `GIT_TAG` pins in `CMakeLists.txt` and the project version. Every
+release is recorded in [Baseline](#baseline); `RELEASE_NOTES.md` holds the notes of the releases
+that have notes. Annotated tags are pushed together with the release commits
+(`git ls-remote --tags origin` matches `git tag -l`). GitHub Releases are published as
+**prereleases only after hosted `Build` CI passes on both `windows-latest` and `ubuntu-26.04` on
+the exact release commit** (`build.yml` triggers on pushes to `main`, not on tags).
 
 ## Baseline
 

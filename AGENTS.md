@@ -9,7 +9,8 @@ work, measured baselines and the release history are in [PLAN.md](PLAN.md).
 Theia is the real-time renderer of a five-repository family. It draws each frame with a GPU-driven
 mesh-shader rasterizer and a hardware-ray-traced global-illumination pass, and it converges to
 Hyperion, the family's offline reference renderer, through frame accumulation. Both renderers call
-the same path integrator (`Harmonia/shaders/path_integrator.slang`) and the same OpenPBR BSDF, so
+the same path integrator (`Harmonia/shaders/path_integrator.slang`) and the same OpenPBR BSDF
+(`Harmonia/shaders/bsdf.slang` and `Harmonia/shaders/bsdf_shared.slang`), so
 a parity difference is almost always caused by an input that one renderer assembles differently
 (camera, exposure, scene data), not by the estimator.
 
@@ -45,7 +46,7 @@ accumulation, denoiser, tone mapping and presentation.
 
 The stage order is fixed: GI pass, motion vectors, TAA, then the shared accumulation, denoiser and
 tone mapper. Motion vectors and TAA are recorded in `Application::onSceneFrameReady`, after the GI
-pass and all of its continuation batches. See [How it works](README.md#how-it-works).
+pass and all of its continuation batches. See [Frame pipeline](README.md#frame-pipeline).
 
 ## Running
 
@@ -63,91 +64,81 @@ build/theia.exe --scene cornell_classic --output out.exr --offscreen-frames 256 
   shared flags is in Harmonia's README.
 - A capture (`--output`) is the raw estimator result: denoiser, TAA, firefly clamps, the
   roughness regularization, the material LOD tier and the radiance cache are off, and camera jitter
-  is forced on. Fireflies in a capture are true variance. With `--glare` the PNG of a capture
-  carries the lens glare of Harmonia's stage; the EXR never does.
-- A scene with a `[haze]` section is rendered with its distance haze: the GI pass composites
-  every pixel through `Harmonia/shaders/haze.slang`. It is part of the estimator, so it is in the
-  EXR, and Hyperion applies the same module.
+  is forced on. Fireflies in a capture are true variance (`--denoise-capture` touches only
+  presentation outputs, never the primary EXR).
+- A scene with a `[haze]` section renders with distance haze through `Harmonia/shaders/haze.slang`.
+  Haze is scene transport in the estimator, not postfx, so it is in the EXR; Hyperion applies the
+  same module ([Global-illumination pass](README.md#global-illumination-pass)).
 - Motion blur comes from Harmonia's `--shutter` and `--time-samples`: the accumulation frames of
   an output frame are spread over the exposure and all of them accumulate into one image. Compare
-  a shuttered frame with Hyperion rendered with the same flags and the same `--rng-seed`; the
-  jitter of each time sample depends on the seed.
-- Lens glare comes from Harmonia's `--glare` and `--glare-threshold`: it is in the PNG of a
-  capture, never in the EXR, and `--no-postfx` turns it off.
+  a shuttered frame with Hyperion rendered with the same flags and the same `--rng-seed`.
+- Lens glare comes from `--glare` / `--glare-threshold`: in the PNG of a capture, never in the EXR.
+  `--no-postfx` turns off denoiser, glare and TAA.
 - A black window at start-up and after every resize is normal while pipelines are built.
 
 ## Parity and screenshots
 
 The parity budget is 320×240, a Hyperion reference at 256 samples per pixel and 256 Theia frames
 (`--offscreen-frames 256`), over the 15 scenes in `Harmonia/tools/validation_manifest.toml`. The
-thresholds, the scripts and the method are Harmonia's
-([README](../Harmonia/README.md#parity-methodology),
-[tools](../Harmonia/tools/README.md),
-[PLAN.md](../Harmonia/PLAN.md#7-parity-methodology)). The gallery in `screenshots/` is 1280×720 at
-256 frames; its Hyperion counterparts use 64 samples per pixel. See
-[Testing and verification](README.md#testing-and-verification).
+limits (`mean_diff` ≤ 120, `rel_mse` ≤ 250, SSIM ≥ 0.6, `lum_hist_corr` ≥ 0.8, never loosened) and
+scripts are Harmonia's ([README](../Harmonia/README.md#parity-methodology),
+[tools](../Harmonia/tools/README.md)). A parity reference must be clean: Hyperion at 256 spp
+EXR, never a low-spp reference. Harmonia's `check_vulkan_validation` default gate = 60 runs
+(15 scenes × 2 renderers × plain+glare). Cycles references need Blender 5.4 Alpha+; `hyp4` is not run on
+v1.2.3 yet. The gallery in `screenshots/` is 1280×720 at 256 frames, validation on (36 README
+PNGs incl. 4 Playground + 2 Bistro); Hyperion gallery uses 64 spp. See
+[Testing and verification](README.md#testing-and-verification) and
+[Parity against Hyperion](README.md#parity-against-hyperion).
 
 ## Gotchas
 
 Each of these has cost a debugging cycle.
 
-- Which assets a binary reads is decided at configure time. The Aether assets directory is baked
-  into the executable (`THEIA_ASSETS_DIR`). Without `-DFETCHCONTENT_SOURCE_DIR_AETHER=<path>` it is
-  the clone that FetchContent makes of Aether inside the build directory, not a working tree.
-  Editing another Aether checkout changes nothing, and two "different" renders give identical
-  metrics.
-- A parity reference must be clean. Render Hyperion at 256 samples per pixel (`hyperion --spp 256`);
-  a low-sample reference makes the comparison measure noise.
-- The GI pass is the only source of indirect light, reflections, occlusion and transmission. There
+- Assets come from `THEIA_ASSETS_DIR` baked at configure time (`build/_deps/aether-src` unless
+  `-DFETCHCONTENT_SOURCE_DIR_AETHER` is set). Editing another Aether checkout gives byte-identical
+  "different" renders ([Running](README.md#running)).
+- The GI pass is the only source of indirect light, reflections, occlusion and transmission; there
   is no mode without it.
-- The path reservoir has no temporal merge; do not add one back. It double-counts re-selected
-  history on heavy-tailed paths (measured 2.8 % too dark on cornell indirect light at 1024 frames),
-  and accumulation already integrates over time.
-- `GiHit.geoNormal` is the raw outward-winding normal and is never pre-flipped to face the ray.
-  The side bit `dot(geoNormal, wo) < 0` selects the dielectric exit branch (inverted IOR, total
-  internal reflection); consumers flip a local copy by the outgoing direction.
-- The GI pass trusts the re-traced closest hit for the primary surface, not the instance index the
-  rasterizer wrote into the GI buffer. That buffer is draw-order dependent for overlapping
-  transparent surfaces. Do not add an index equality check back; it produces black holes on
-  overlapping glass.
-- Bulk subsurface and transmission scattering run the shared volumetric walk (`runMediumWalk`)
-  with per-channel extinction. Pure absorbers (single-scatter albedo 0, for example transmission with
-  `transmission_scatter = 0` and `transmission_depth > 0`) take the exact Beer–Lambert branch.
-- Manifold sampling runs only on scenes with emissive triangles and `max_depth` ≥ 3. Its scene
-  adapter is `shaders/sms_scene.slang`. A failed shading reconstruction is not proof that a shadow
-  ray is clear. The host never accumulates an unfinished frame.
-- New compute shader entry points must be added to `THEIA_ENTRY_SHADERS` in `CMakeLists.txt`, and
-  new non-entry Slang modules to `COMPILE_SLANG_EXTRA_DEPENDS` there. Otherwise the SPIR-V is missing
-  or stale and the shader fails to load at runtime.
-- Continuous integration compiles every entry of `THEIA_ENTRY_SHADERS` at `-O2`, the GI kernel
-  included: Slang 2026.23.1 compiles its `main` in 4.6 GiB (Slang 2026.17 needed 23.8 GiB, which
-  forced a -O0 CI kernel; that switch is gone with the toolchain).
-- The mesh draw is one device-generated sequence on purpose. `SV_DrawIndex` counts within a
-  sequence, not across sequences, so one sequence per instance would make every sequence read
-  entry 0 of the compact list. The task shader selects the instance by workgroup id.
-- Descriptor ranges carry buffer creation sizes, never the rounded memory-requirement size.
-  `GiPass` needs one descriptor buffer per frame slot and the reservoir barrier in
-  `GiPass::record`; both protect reproducible captures.
-- Scenes must carry a camera placement (`[camera]` with `translate` and a rotation, inline or
-  through a preset that has both). Harmonia's loader rejects a scene without one; a preset that only
-  sets `vertical_field_of_view` or `ev100` does not satisfy it.
-- An animated scene captured with `--output` but without `--sequence-frames` restarts the
-  accumulation on every tick and yields a single-sample image.
-- The shared TLAS update policy rebuilds the acceleration structure on every 128th update of an
-  animated scene and on every update of a static one. A rebuild is a new structure, so a consumer
-  that keeps its bindings per frame slot has to write the TLAS again for each frame: the GI pass
-  writes it into the descriptor buffer of the slot it records. With the binding written once per
-  slot, the pass traced the replaced structure from the 129th animation update on, and every
-  moved object appeared where it stood at the 128th.
-- Instance cull bounds are recomputed and uploaded together with the animated instance
-  transforms. Computed once at build, they culled a moved instance at its rest position: on the
-  ground the GI pass still drew it, because it re-traces the primary surface, but against the
-  sky it disappeared.
-- A capture of the local stress-test scene (it is not part of the repository) does not repeat
-  pixel for pixel (about 0.1 to 1 percent of the pixels differ between two runs of the same
-  command; `PLAN.md`, known limitations, has the
-  measurements and what was excluded). Do not use two Theia runs as equal in a comparison.
-  Prove that a flag leaves the EXR alone within one run, or against Hyperion, which repeats.
+- Do not reintroduce a temporal merge of the path reservoir: it double-counts re-selected
+  heavy-tailed history, and spatial reuse plus accumulation already integrates over time
+  ([Conventions](README.md#conventions)).
+- `GiHit.geoNormal` is raw outward-winding and never pre-flipped; `dot(geoNormal, wo) < 0` selects
+  dielectric exit (inverted IOR, TIR). Forward `meshNormal` and `geoNormal` to shared BSDF calls
+  ([Conventions](README.md#conventions)).
+- Primary GI surface comes from the re-traced closest hit, not the rasterizer's instance index in
+  the GI buffer. Do not reintroduce an index-equality check (black holes on overlapping glass):
+  [Global-illumination pass](README.md#global-illumination-pass).
+- Bulk subsurface/transmission scattering uses shared `runMediumWalk` with per-channel extinction;
+  pure absorbers take exact Beer–Lambert: [Global-illumination pass](README.md#global-illumination-pass).
+- Manifold sampling needs emissive triangles and `max_depth` ≥ 3 (adapter
+  `shaders/sms_scene.slang`). A failed shading reconstruction never proves a shadow ray is clear.
+  The host never accumulates an unfinished frame:
+  [Specular manifold sampling](README.md#specular-manifold-sampling).
+- Register new compute entries in `THEIA_ENTRY_SHADERS` and non-entry modules in
+  `COMPILE_SLANG_EXTRA_DEPENDS` in `CMakeLists.txt`, or SPIR-V is missing/stale
+  ([Conventions](README.md#conventions)).
+- CI compiles every `THEIA_ENTRY_SHADERS` entry at `-O2` (Slang 2026.23.1; the old -O0 CI switch is
+  gone) ([Lint and continuous integration](README.md#lint-and-continuous-integration)).
+- One mesh draw sequence: `SV_DrawIndex` counts within a sequence, so a sequence per instance
+  would read entry 0; the task shader uses workgroup id
+  ([GPU culling](README.md#gpu-culling-and-hi-z-occlusion-culling)).
+- Descriptor ranges carry buffer creation sizes, never rounded memory-requirement sizes.
+  Per-slot descriptor buffers and the barrier in `GiPass::record` protect captures
+  ([Conventions](README.md#conventions)).
+- Camera placement is mandatory (`translate` + rotation, inline or preset);
+  [Scenes](README.md#scenes). Animated `--output` captures need `--sequence-frames`, else
+  accumulation restarts every tick ([Captures](README.md#captures)).
+- TLAS rebuilds (every 128th update of an animated scene, every update of a non-updatable one)
+  create a new structure/address: rebind the current TLAS into the frame slot's descriptor buffer
+  each frame ([Animation](README.md#animation)).
+- Non-skinned instance cull bounds are recomputed and uploaded with animated transforms
+  ([GPU culling](README.md#gpu-culling-and-hi-z-occlusion-culling)). Skinned/dynamic meshes use an
+  inflated `kSkinnedBoundsRadius` envelope (`Scene.cpp`) so they are effectively never culled
+  ([Known limitations](README.md#known-limitations)).
+- Repeatability is not universal: `cornell_classic` repeats byte-identical, other scenes can
+  differ within a small Monte-Carlo envelope, and the local stress-test scene differs on 0.1–1 %
+  of pixels. Never take two Theia runs as pixel-equal without checking
+  ([Known limitations](README.md#known-limitations)).
 - Every term the GI pass adds to a pixel goes through the haze of a scene with a `[haze]`
   section: the terms of the main kernel through `compositePixel` (`hazePixel`), a term added after
   that composite through `hazeTransmittance` (the path reservoir of `combineMain`, and the
@@ -174,13 +165,17 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
       -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
       -DCMAKE_TOOLCHAIN_FILE="<vcpkg-root>/scripts/buildsystems/vcpkg.cmake"
 cmake --build build
-cd build; ctest --output-on-failure
+ctest --test-dir build -E "FrameFixture" --output-on-failure
 ```
 
-- Tests are serialised and the GPU jobs saturate the GPU: run one job and one repository's suite at
-  a time.
-- `ctest -LE analysis` runs the module suite only; the `analysis` label holds the clang-tidy,
-  architecture and dead-code checks.
+- **Owner test policy (2026-12-19).** The 15 long `FrameFixture` tests are **on demand only**
+  (bug investigation or owner request) and **never a release gate**. On v1.2.3-pre-alpha (121
+  registered) `ctest -E "FrameFixture"` passes **106/106** with validation on. Unfiltered `ctest`
+  and `verify-full` run the slow `FrameFixture` tests too ([Module tests](README.md#module-tests)).
+- **Validation stays on.** `VK_LAYER_KHRONOS_validation` is on by default; `--no-validation` is
+  interactive-only, never for tests/captures/gates; a VUID is a defect.
+- Tests are serialised (`RUN_SERIAL`) and GPU jobs saturate the GPU: **one job and one
+  repository's suite at a time**. `ctest -LE analysis` runs tests without the `analysis` label.
 - `tools/check_arch.py` measures `src/` against `ARCHITECTURE.md`. The `arch` block in that file is
   the contract and changes only when the architecture itself changes; the diagrams between the
   `check_arch` markers are regenerated with `--diagram`. `CMakeLists.txt` mirrors the module graph
@@ -202,6 +197,6 @@ cd build; ctest --output-on-failure
 - The denoiser, TAA and the interactive tiers are presentation stages, never part of the
   estimator; no neural or AI-based techniques.
 - The GPU decides what is drawn; the host reads back only completion and error status.
-- No source file above 1000 lines; classes live in `namespace theia`.
+- No source file of 1000 lines or more (`header_size: error`, `>= 1000` fails); classes live in `namespace theia`.
 - Commits are per repository; push only on request. See
   [Conventions](README.md#conventions).

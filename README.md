@@ -29,7 +29,10 @@ transport and differ only in how they sample it.
 ## Screenshots
 
 Thirty of the scenes Theia shares with [Hyperion](https://github.com/McNopper/Hyperion), each rendered
-with 256 accumulated frames at 1280×720.
+with 256 accumulated frames at 1280×720 and validation layers on, plus the 4 OpenPBR Shader
+Playground views and 2 static Bistro views below (36 README PNGs in all). Repeat captures of
+`cornell_classic` are byte-identical; some other scenes repeat only within a small Monte-Carlo
+envelope ([Known limitations](#known-limitations)).
 
 | cornell_classic | cornell_classic_rec709 | cornell_empty |
 |:---:|:---:|:---:|
@@ -85,10 +88,13 @@ with 256 accumulated frames at 1280×720.
 |:---:|:---:|
 | ![bistro_exterior](screenshots/bistro_exterior.png) | ![bistro_wine](screenshots/bistro_wine.png) |
 
-Two external scenes, converted to Aether TOML and loaded like any other scene. The **OpenPBR Shader
+Two external scenes, converted to Aether TOML and loaded like any other scene: the **OpenPBR Shader
 Playground** in its four camera views, and **Amazon Lumberyard Bistro** (ORCA core) as static scenes
-without the analytic light for rasterization - the environment and the emissive surfaces light them:
-the exterior and the wine cellar. Both are a separate download from the Aether repository (`scenes-v1.1.0-pre-alpha`), as TOML only. The 30 gallery scenes are rendered by `tools/generate_gallery.ps1`; these six external-scene screenshots are rendered from their converted scene TOMLs at the same gallery budget (1280×720, 256 accumulated frames).
+without analytic lights — the environment and the emissive surfaces light them — in the exterior and
+wine cellar views. Both TOML packages are a separate download from the Aether repository
+(`scenes-v1.1.0-pre-alpha`), as TOML only. The 30 gallery scenes are rendered by
+`tools/generate_gallery.ps1`; these six external-scene screenshots are rendered from their converted
+scene TOMLs at the same gallery budget (1280×720, 256 accumulated frames, validation layers on).
 
 OpenPBR Shader Playground Copyright 2024 Adobe. All rights reserved.
 
@@ -118,7 +124,10 @@ flowchart LR
 | Theia | This repository: the real-time renderer |
 
 Theia fetches Aether and Harmonia with CMake `FetchContent`, pinned to release tags in
-`CMakeLists.txt`; slang-math arrives through Harmonia. The application is a thin subclass of the
+`CMakeLists.txt`; slang-math arrives through Harmonia. The current released version is
+**`v1.2.3-pre-alpha`** (`project(theia VERSION 1.2.3)`); its release commit pins Aether and
+Harmonia `GIT_TAG` to `v1.2.3-pre-alpha` (slang-math `v1.0.0-pre-alpha` via Harmonia; GoogleTest
+`v1.15.2`). The application is a thin subclass of the
 shared `harmonia::app::App` host. Harmonia owns the window, swapchain, HDR image, scene loading,
 accumulation, denoiser, tone mapping and presentation; Theia injects its renderer through the
 `harmonia::app::IRenderer` interface and owns everything specific to a rasterizer: the meshlet
@@ -130,8 +139,8 @@ renderers need identically belongs in Harmonia; Theia never includes Hyperion.
 ### Converging to the reference
 
 Theia and Hyperion evaluate the same integral with the same code: both call `integrateSurface` from
-`Harmonia/shaders/path_integrator.slang` and import the same BSDF from
-`Harmonia/shaders/bsdf_shared.slang`. Theia renders
+`Harmonia/shaders/path_integrator.slang` and import the same BSDF (`evalBSDF`/`pdfBSDF`/`sampleBSDF`
+from `Harmonia/shaders/bsdf.slang`, re-exporting `Harmonia/shaders/bsdf_shared.slang`). Theia renders
 each frame as one stochastic sample. The projection is jittered with a Halton (2,3) sequence, and
 cutout coverage, light candidates and path directions are random. The shared accumulation stage
 averages the frames for as long as the view is unchanged. In the interactive window and in a single
@@ -168,8 +177,8 @@ The renderer therefore has two output modes:
 Everything in the middle column is a presentation aid whose effect does not shrink with more
 samples, so none of it is allowed on the converging path. Bright speckle in a capture is the true
 variance of the estimator, not a defect. `--no-postfx` gives the interactive window the capture
-identity (denoiser and TAA off). The shared part of this contract, the denoiser, is described in
-[Harmonia's README](../Harmonia/README.md#presentation-stages-and-the-two-tier-output-contract).
+identity (denoiser, lens glare and TAA off). The shared denoiser and presentation contract are
+described in [Harmonia's README](../Harmonia/README.md#presentation-stages-and-the-two-tier-output-contract).
 
 ### Frame pipeline
 
@@ -415,9 +424,10 @@ their primary direct contribution.
 
 ### Material model
 
-Theia uses OpenPBR Surface v1.1.2 (Academy Software Foundation) through the shared BSDF in
-`Harmonia/shaders/bsdf_shared.slang`. The layer stack (base, specular, coat, fuzz, emission, thin film,
-transmission, subsurface) and the volumetric subsurface and transmission walk are described in
+Theia uses OpenPBR Surface v1.1.2 (Academy Software Foundation) through the shared BSDF
+(`evalBSDF`/`pdfBSDF`/`sampleBSDF` in `Harmonia/shaders/bsdf.slang`, primitives in
+`Harmonia/shaders/bsdf_shared.slang`). The layer stack (base, specular, coat, fuzz, emission,
+thin film, transmission, subsurface) and the volumetric subsurface and transmission walk are described in
 [Harmonia's README](../Harmonia/README.md#material-model--openpbr-surface-v112). Theia adds only how
 the material is evaluated on the rasterized primary:
 
@@ -426,9 +436,12 @@ the material is evaluated on the rasterized primary:
   pass applies the same coverage test at the primary vertex. A mesh may carry an authored opacity
   micromap. It only accelerates ray traversal and does not change the result; a scene that uses one
   needs `VK_KHR_opacity_micromap`.
-- The rasterized primary reads the base-colour, normal, ORM, emission and opacity maps at mip level
-  0, as Hyperion does. The other `map_*` keys are resolved by Harmonia's shared surface module on
-  the ray-traced paths.
+- The raster primary samples its maps explicitly at mip level 0 (as Hyperion does). Forward applies
+  15 of the 18 `map_*` texture maps (`shaders/forward_render.frag.slang`): all but `map_geometry_coat_normal`,
+  `map_geometry_tangent` and `map_geometry_coat_tangent`, with `map_specular_roughness` and
+  `map_base_metalness` overriding the ORM channels. Those three maps and the coat vector inputs are
+  applied on the ray-traced paths (Theia GI and Hyperion) by the shared `Harmonia/shaders/surface.slang`
+  (`PLAN.md`, known limitations).
 - Textures are bindless: one combined image–sampler array with up to 256 entries
   (`kMaxBindlessTextures` in `src/theia/renderer/RendererConstants.hpp`), bound to the forward pass
   as descriptor set 3 and to the GI pass at binding 13, and indexed with
@@ -489,10 +502,11 @@ The ones that matter for Theia:
 | `--width <n>`, `--height <n>` | `1024`, `768` | Window size, and the image size of a capture |
 | `--frames-per-flip <n>` | `1` | Accumulation frames per swapchain flip in the window |
 | `--sequence-frames <N>`, `--frame <n>`, `--capture-every-ms <f>`, `--start-seconds <f>` | off, `0`, –, – | Animation sequences and time-based captures |
-| `--rng-seed <n>` | `305419896` (`0x12345678`) | Base seed of the stochastic stages. For `cornell_classic` and `haze` the same binary, scene, seed, frame count and resolution reproduce a capture pixel for pixel; for a large local stress-test scene two runs of the same capture differ at about 0.1 to 1 percent of the pixels, by a few hundredths of a scene-linear unit at most ([Known limitations](#known-limitations)) |
+| `--rng-seed <n>` | `305419896` (`0x12345678`) | Base seed of the stochastic stages. Same seed, binary, scene, frame count and resolution repeat `cornell_classic` pixel for pixel; some scenes repeat only within a small Monte-Carlo envelope, and a local stress-test scene does not repeat pixel for pixel ([Known limitations](#known-limitations)) |
 | `--no-postfx` | off | Denoiser, lens glare and TAA off in the window, and the glare in a capture |
 | `--glare <f>`, `--glare-threshold <f>` | `0`, `1.0` | Lens glare, a presentation stage of Harmonia ([Harmonia's README](../Harmonia/README.md#lens-glare)). It is in the PNG of a capture and never in its EXR |
-| `--validation` / `--no-validation` | on | Vulkan validation layers |
+| `--validation` / `--no-validation` | on | Vulkan validation layers (`VK_LAYER_KHRONOS_validation`). On by default; `--no-validation` is an interactive-only opt-out, never used in tests, captures or gates. A VUID is a defect to fix |
+| `--aov` | off | Opt-in light-path AOV second dispatch (`shaders/gi_aov.comp.slang` `aovMain`): writes `<stem>_aov.exr` on an EXR capture (`Combined` + 8 buckets). Decomposes the AOV walk's own shared-estimator path trace, not the production ReSTIR terms or raster base ([Harmonia AOV design](../Harmonia/LIGHT_PATH_AOV_DESIGN.md)) |
 | `--indirect-ambient <f>` | `0.0` | Accepted by the shared parser and forwarded to the forward pass's push constants; no Theia shader reads it, so it does not change the image |
 | `--deterministic-replay`, `--rng-debug` | off | Accepted by the shared parser; no Theia shader reads the flags they set |
 
@@ -583,7 +597,7 @@ and shadow visibility remain. Partially opaque matte materials are rejected.
 | Use | Scenes |
 |-----|--------|
 | Quick iteration (small Cornell boxes) | `cornell_classic`, `cornell_spheres`, `cornell_suzanne`, `dragon_teapot` |
-| Parity comparison (15 scenes) | the Cornell set, `dragon_teapot`, the `shaderball_*` and `openpbr_*` fixtures and `haze`, listed in `Harmonia/tools/validation_manifest.toml` |
+| Parity comparison (15 scenes) | the 15 scenes listed in `Harmonia/tools/validation_manifest.toml` (4 Cornell scenes, `dragon_teapot`, `bunny_shaderball`, 8 `shaderball_*`/`openpbr_*` material fixtures and `haze`) |
 | Screenshot gallery (30 scenes) | the list in `tools/generate_gallery.ps1` |
 | Expensive | `ABeautifulGame`: avoid it for quick test renders; it is used only in gallery renders |
 
@@ -629,14 +643,19 @@ definition, never from the working directory.
 
 ```powershell
 cd build
-ctest --output-on-failure      # module suite and analysis tests (all 121 registered tests)
-ctest -E "FrameFixture" --output-on-failure   # release selection (106 tests)
-ctest -LE analysis              # module suite only
+ctest --output-on-failure      # module suite and analysis tests (runs the 15 long tests too!)
+ctest -E "FrameFixture" --output-on-failure   # non-long selection (106 of 121 on v1.2.3-pre-alpha)
+ctest -R "FrameFixture" --output-on-failure   # on demand only: the 15 long SMS/GI tests
+ctest -LE analysis              # module suite only (excludes label analysis)
 ```
 
-The long SMS/GI `FrameFixture` class (15 tests on this tree) is never run for releases or
-default verification (owner policy 2026-12-19); it runs only when investigating a bug or
-similar. Releases run `ctest -E "FrameFixture"` and record the selection.
+The long SMS/GI `FrameFixture` class (15 tests on v1.2.3-pre-alpha) is **on demand only** and
+**never a release gate**: never run for releases or default verification, only when investigating
+a bug or on explicit owner request, with validation layers on to completion. On v1.2.3-pre-alpha
+there were **121 registered tests = 106 non-`FrameFixture` + 15 `FrameFixture`**; the non-long
+selection `ctest -E "FrameFixture"` passed **106/106** (0 failed, 0 skipped; including `test_tidy`,
+`test_arch` and the 5 AOV contract tests). OpenPBR BSDF conformance runs on GPU in Harmonia's
+real-shader suites.
 
 The module suite is one GoogleTest binary, `theia_module_tests` (`tests/module/`). It creates a
 hidden window and one Vulkan device with validation enabled, and covers:
@@ -656,10 +675,10 @@ with `RUN_SERIAL`.
 
 | Command | What it does | Exit codes |
 |---------|--------------|------------|
-| `python tools/check_arch.py` | Measures the include graph of `src/` against the contract in `ARCHITECTURE.md`: declared edges only, layer order, no cycles, no file over 1000 lines | 0 clean, 1 violations, 2 usage error, 77 skipped |
+| `python tools/check_arch.py` | Measures the include graph of `src/` against the contract in `ARCHITECTURE.md`: declared edges only, layer order, no cycles, no file of 1000 lines or more | 0 clean, 1 violations, 2 usage error, 77 skipped |
 | `python tools/check_dead.py --family ..` | Finds orphan headers, sources that are never compiled and FetchContent declarations that are never consumed; with `--family`, a header used by a sibling repository is not an orphan | 0 clean, 1 findings, 77 nothing scanned |
 | `python tools/check_tidy.py` | Runs clang-tidy over `build/compile_commands.json`; `clang-diagnostic-*`, `clang-analyzer-*` and `bugprone-*` findings fail, the rest are reported; the log is `build/clang_tidy.log` | 0 clean, 1 findings, 77 toolchain or database missing |
-| `cmake --build build --target verify-full` | Build, `ctest`, `format-check`, `cppcheck` and `tidy` | non-zero on any failure |
+| `cmake --build build --target verify-full` | Build, unfiltered `ctest` (includes on-demand `FrameFixture` tests!), `format-check`, `cppcheck` and `tidy`; use `ctest -E "FrameFixture"` plus the check targets for the non-long selection | non-zero on any failure |
 | `python tools/coverage.py` | Builds an instrumented tree configured with `-DTHEIA_COVERAGE=ON`, runs the tests and prints the coverage report for `src/` | 0 report, 1 failure, 77 LLVM tools missing, 2 usage |
 
 `ctest` registers `check_tidy.py` as `test_tidy`, and the architecture and dead-code checks as
@@ -705,13 +724,31 @@ A reference must be clean: render Hyperion at high sample counts (`hyperion --sp
 low-sample reference is noisy and inflates the difference; see
 [Aether's AGENTS.md](../Aether/AGENTS.md#render-presets--sample-counts-the-low-spp-reference-trap).
 
+Hyperion's Vulkan validation script (`Harmonia/tools/check_vulkan_validation.py`) has a default gate
+of **60 runs** (15 manifest scenes × 2 renderers × plain and `--glare`), checking both Vulkan
+validation messages and app-level `][WARNING`/`][ERROR` tags; it was **60/60 clean** on
+v1.2.3-pre-alpha with validation layers on.
+
+For the light-path AOV (`--aov`, see [Shared flags](#shared-flags-theia-relies-on)), Theia's
+`aovMain` entry runs its own deterministic shared-estimator per-vertex walk (stream `0xA0`) and
+checks that its 8 buckets sum to that walk's radiance (flag in bucket 0's `.w`), writing the same
+27-channel `<stem>_aov.exr` layout as Hyperion. Both renderers split with per-channel `float3`
+diffuse/glossy pass weights from `evalBSDFPassWeights` (`wT = 1 - wD - wG` in
+`Harmonia/shaders/aov_types.slang`) so the eight `AovBuckets` partition `Combined`, and route
+light-source hits by Cycles' rule (`direct` while no surface intervenes). Theia's v1 scope is
+that AOV walk — not the raster forward base or the production ReSTIR reservoir terms. Cycles
+comparisons need **Blender 5.4 Alpha or newer**; `hyp4` has not been run after the v1.2.3 bump/terminator and per-channel AOV changes, so
+pre-v1.2.3 Cycles numbers are historical only (`PLAN.md`).
+
 ### Screenshots
 
 `tools/generate_gallery.ps1` renders the 30 gallery scenes at 1280×720 with 256 frames into
-`screenshots/`. Hyperion's gallery of the same scenes uses 64 samples per pixel, because 256 is too
-slow for the whole set and fireflies are acceptable in a showcase image. A parity reference is a
-separate artifact: a clean Hyperion EXR at 256 samples per pixel and 320×240. A release regenerates
-the gallery and runs the Vulkan validation check over it.
+`screenshots/`; the 4 Playground views and 2 static light-off Bistro views are rendered from their
+converted scene TOMLs at the same budget with validation layers on (36 README PNGs in all).
+Hyperion's gallery of the same scenes uses 64 samples per pixel, because 256 is too slow for the
+whole set and fireflies are acceptable in a showcase image. A parity reference is a separate
+artifact: a clean Hyperion EXR at 256 samples per pixel and 320×240. A release regenerates the
+gallery with validation on and runs the Vulkan validation gate.
 
 ### Running on a shared machine
 
@@ -738,9 +775,12 @@ priority, which helps during the capture but is no licence for two captures at o
   A technique belongs on the converging path only if its contribution vanishes as the sample count
   grows, or if it lives in the interactive-only tier that capture mode bypasses. Neural and
   AI-based techniques are not used.
-- Multi-frame captures are reproducible run to run, and stay that way. Theia's random numbers come
-  from the pixel, the frame index, the bounce and the base seed. `GiPass` needs its per-frame-slot
-  descriptor buffers and the reservoir barrier in `GiPass::record`; both protect in-flight frames.
+- Reproducibility is a measured contract, never assumed: `cornell_classic` repeats byte-identical
+  run to run, some scenes repeat only within a small Monte-Carlo envelope, and the local stress-test
+  scene is known not to repeat pixel for pixel ([Known limitations](#known-limitations)). Theia's
+  random numbers come from the pixel, the frame index, the bounce and the base seed. `GiPass` needs
+  its per-frame-slot descriptor buffers and the reservoir barrier in `GiPass::record`; both protect
+  in-flight frames.
 - The GPU decides what is drawn. Dispatch counts and per-draw indices are GPU-resident, and the host
   reads back only completion and error status.
 - Vulkan features are core or `KHR`/`EXT` only. Vendor extensions (`VK_NV_*`, `VK_AMD_*`,
@@ -748,7 +788,7 @@ priority, which helps during the capture but is no licence for two captures at o
   leave the image identical.
 - Code shared 1:1 with Hyperion goes down into Harmonia; Theia never depends on Hyperion. Includes
   follow the contract in [ARCHITECTURE.md](ARCHITECTURE.md): declared edges only, no cycles, and no
-  source file above 1000 lines (split along a seam, as `Application.cpp` is: its GI dispatch and
+  source file of 1000 lines or more (split along a seam, as `Application.cpp` is: its GI dispatch and
   async-compute path are in `ApplicationCompute.cpp`, its input handling in
   `ApplicationInput.cpp`). Theia's classes live in `namespace theia`.
 - A new compute entry point is added to `THEIA_ENTRY_SHADERS` in `CMakeLists.txt`; without it the
@@ -758,13 +798,18 @@ priority, which helps during the capture but is no licence for two captures at o
   Harmonia's `CliParser`.
 - The contracts of the shared BSDF apply unchanged: hit records carry the raw outward-winding
   normal (`GiHit.geoNormal` is never pre-flipped; consumers flip a local copy by the outgoing
-  direction), unperturbed `meshNormal` and `geoNormal` are passed to the shared BSDF so the
-  per-lobe bump/terminator factor is applied identically at every next-event-estimation and
-  continuation site, transmission tints follow MaterialX, pure absorbers use the exact Beer-Lambert
-  law, and acceleration structures are built on the device only.
+  direction), unperturbed `meshNormal` and `geoNormal` are passed to the shared BSDF so Cycles fd544's
+  per-closure bump/terminator multiplier `M_c` inside `evalBSDF`/`sampleBSDF` is applied identically
+  at every NEE and continuation site (`pdfBSDF` keeps the exact proposal pdf, no outer Chiang scalar,
+  and a zero `meshNormal` default is bit-identical to the legacy BSDF), transmission tints follow
+  MaterialX, pure absorbers use the exact Beer-Lambert law, and acceleration structures are built on
+  the device only.
 - Work is committed per repository and pushed only on request. Dependencies move in coordinated
-  releases in the order slang-math, Aether, Harmonia, Theia; the release commit bumps the
-  `FetchContent` pins.
+  releases in the order slang-math, Aether, Harmonia, then Hyperion and Theia; the release commit
+  bumps the `FetchContent` `GIT_TAG` pins and project version. Tags are annotated and pushed with
+  their commits. GitHub Releases are published as prereleases only after hosted `Build` CI passes
+  on both `windows-latest` and `ubuntu-26.04` on the exact release commit (`build.yml` triggers on
+  pushes to `main`, not on tags). `git ls-remote --tags origin` equals `git tag -l`.
 
 ---
 
@@ -797,11 +842,15 @@ The module boundaries and the allowed dependencies are defined in
   vectors, so TAA can ghost on fast deformation; the accumulation renders each animation state on
   its own and is not affected.
 - The manifold-sampling reuse mode is experimental.
-- A capture of the local stress-test scene (it is not part of the repository) does not repeat pixel
-  for pixel: two runs of the same command differ at about 0.1 to 1 percent of the pixels, at most by
-  a few hundredths of a scene-linear unit. For
-  `cornell_classic` and `haze` a capture repeats exactly. The cause is not found
-  ([PLAN.md](PLAN.md#known-limitations)).
+- Reproducibility envelope: with the same binary, seed, scene, frame count and resolution,
+  `cornell_classic` and `haze` repeat pixel for pixel (`cornell_classic` is byte-identical on repeat
+  capture). Some other scenes repeat only within a small Monte-Carlo envelope: measured on v1.2.3
+  at 1280×720 and 256 frames, a `shaderball_specular` repeat differed on **0.0027% of pixels by at
+  most 3 code values**. A local stress-test scene (not part of the repository) does not repeat pixel
+  for pixel: two runs of the same command differ at about **0.1 to 1 percent** of the pixels, at most
+  by a few hundredths of a scene-linear unit. The cause is not found ([PLAN.md](PLAN.md#known-limitations)).
+  Until it is, do not assume two Theia runs are pixel-equal in a comparison without checking: compare
+  against Hyperion (which repeats exactly) or prove a flag leaves the EXR unchanged within one run.
 
 The open items and the measured baselines are listed in [PLAN.md](PLAN.md).
 
