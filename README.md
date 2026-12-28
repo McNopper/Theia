@@ -125,8 +125,8 @@ flowchart LR
 
 Theia fetches Aether and Harmonia with CMake `FetchContent`, pinned to release tags in
 `CMakeLists.txt`; slang-math arrives through Harmonia. The current released version is
-**`v1.2.3-pre-alpha`** (`project(theia VERSION 1.2.3)`); its release commit pins Aether and
-Harmonia `GIT_TAG` to `v1.2.3-pre-alpha` (slang-math `v1.0.0-pre-alpha` via Harmonia; GoogleTest
+**`v1.3.0-pre-alpha`** (`project(theia VERSION 1.3.0)`); its release commit pins Aether and
+Harmonia `GIT_TAG` to `v1.3.0-pre-alpha` (slang-math `v1.0.0-pre-alpha` via Harmonia; GoogleTest
 `v1.15.2`). The application is a thin subclass of the
 shared `harmonia::app::App` host. Harmonia owns the window, swapchain, HDR image, scene loading,
 accumulation, denoiser, tone mapping and presentation; Theia injects its renderer through the
@@ -647,15 +647,15 @@ definition, never from the working directory.
 ```powershell
 cd build
 ctest --output-on-failure      # module suite and analysis tests (runs the 15 long tests too!)
-ctest -E "FrameFixture" --output-on-failure   # non-long selection (106 of 121 on v1.2.3-pre-alpha)
+ctest -E "FrameFixture" --output-on-failure   # non-long selection (106 of 121 on v1.3.0-pre-alpha)
 ctest -R "FrameFixture" --output-on-failure   # on demand only: the 15 long SMS/GI tests
 ctest -LE analysis              # module suite only (excludes label analysis)
 ```
 
-The long SMS/GI `FrameFixture` class (15 tests on v1.2.3-pre-alpha) is **on demand only** and
+The long SMS/GI `FrameFixture` class (15 tests on v1.3.0-pre-alpha) is **on demand only** and
 **never a release gate**: never run for releases or default verification, only when investigating
-a bug or on explicit owner request, with validation layers on to completion. On v1.2.3-pre-alpha
-there were **121 registered tests = 106 non-`FrameFixture` + 15 `FrameFixture`**; the non-long
+a bug or on explicit owner request, with validation layers on to completion. On v1.3.0-pre-alpha
+there are **121 registered tests = 106 non-`FrameFixture` + 15 `FrameFixture`**; the non-long
 selection `ctest -E "FrameFixture"` passed **106/106** (0 failed, 0 skipped; including `test_tidy`,
 `test_arch` and the 5 AOV contract tests). OpenPBR BSDF conformance runs on GPU in Harmonia's
 real-shader suites.
@@ -730,7 +730,7 @@ low-sample reference is noisy and inflates the difference; see
 Hyperion's Vulkan validation script (`Harmonia/tools/check_vulkan_validation.py`) has a default gate
 of **60 runs** (15 manifest scenes × 2 renderers × plain and `--glare`), checking both Vulkan
 validation messages and app-level `][WARNING`/`][ERROR` tags; it was **60/60 clean** on
-v1.2.3-pre-alpha with validation layers on.
+v1.3.0-pre-alpha with validation layers on.
 
 For the light-path AOV (`--aov`, see [Shared flags](#shared-flags-theia-relies-on)), Theia's
 `aovMain` entry runs its own deterministic shared-estimator per-vertex walk (stream `0xA0`) and

@@ -169,7 +169,7 @@ ctest --test-dir build -E "FrameFixture" --output-on-failure
 ```
 
 - **Owner test policy (2026-12-19).** The 15 long `FrameFixture` tests are **on demand only**
-  (bug investigation or owner request) and **never a release gate**. On v1.2.3-pre-alpha (121
+  (bug investigation or owner request) and **never a release gate**. On v1.3.0-pre-alpha (121
   registered) `ctest -E "FrameFixture"` passes **106/106** with validation on. Unfiltered `ctest`
   and `verify-full` run the slow `FrameFixture` tests too ([Module tests](README.md#module-tests)).
 - **Validation stays on.** `VK_LAYER_KHRONOS_validation` is on by default; `--no-validation` is
