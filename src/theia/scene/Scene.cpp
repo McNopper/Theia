@@ -18,6 +18,7 @@
 
 #include "harmonia/GpuTypes.hpp"
 #include "harmonia/core/Buffer.hpp"
+#include "harmonia/core/Env.hpp"
 #include "harmonia/core/Logger.hpp"
 #include "harmonia/rt/TlasBuilder.hpp"
 #include "harmonia/scene/Geometry.hpp"
@@ -67,9 +68,18 @@ VkResult Scene::finishBuild(const harmonia::DeviceContext& ctx, const harmonia::
     // The renderer consumes the scene-global vertex/index buffers and meshlets.
     // Once every static BLAS has completed, its mesh-local upload has no runtime
     // consumer. Dynamic meshes deliberately keep theirs for in-place refits.
+    // Static CPU vertex/index arrays also have no consumer after buildSceneBuffers
+    // (meshlets and emissive inventory were built there), so release them too by
+    // default to cut host RAM/commit pressure. THEIA_STATIC_HOST_MESH_DATA=0|keep
+    // retains them for host-side inspection; bounds stay cached either way.
+    const auto keepHostEnv = harmonia::core::getEnvString("THEIA_STATIC_HOST_MESH_DATA");
+    const bool releaseHostData = !(keepHostEnv.has_value() && (*keepHostEnv == "0" || *keepHostEnv == "keep"));
     for (auto& geometry : m_meshes) {
         if (auto* mesh = dynamic_cast<harmonia::scene_rt::TriangleMesh*>(geometry.get())) {
             mesh->releaseStaticBuildInputs();
+            if (releaseHostData) {
+                mesh->releaseStaticHostData();
+            }
         }
     }
     return VK_SUCCESS;

@@ -613,6 +613,7 @@ bool ForwardRenderer::initialize(const harmonia::DeviceContext& ctx, const Confi
             const VmaAllocationCreateInfo ppAllocCI{
                 .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
                 .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+                .priority = 0.5F, // neutral spec default; used only when memory-priority opt-in is active
             };
             if (vmaCreateBuffer(
                     ctx.allocator, &ppBufCI, &ppAllocCI, &m_gpu.dgcPreprocessBuf, &m_gpu.dgcPreprocessAlloc, nullptr) ==

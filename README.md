@@ -552,6 +552,9 @@ exactly the value `1`; every other value keeps the feature off.
 | `THEIA_PASS_TIMING=1` | unset | Log the GPU time of the GI, motion-vector and TAA passes once per frame, for example `timing: gi 4.32 ms \| motion 0.10 ms \| taa 0.62 ms` |
 | `THEIA_FAULT_STAGE_ISOLATION=1` | unset | Offscreen, non-SMS async-capture fault localization: submit and observe initial graphics, GI emit, indirect replay, GI combine, motion and final graphics separately. Log 64-bit GPU timestamp intervals, finite host waits, frame/slot/queue/signal identities and total frame wall time. Query timeout/unavailability is pending, not a TDR diagnosis. This diagnostic changes scheduling and is not a production performance or parity mode |
 | `HARMONIA_FRAME_TIMING=1` (a switch of the shared library) | unset | With `--output`: wait for each accumulation frame and log its render time (`frame_timing_ms:<i>:<ms>`); Theia adds `camera_timing_ms:<ms>` for extracting a node-bound camera's pose from the evaluated scene and `tick_timing_ms: stamp <ms> \| tlas <ms>` for evaluating and stamping the instances, then synchronizing their transform/bounds buffers and updating the acceleration structure |
+| `HARMONIA_TEXTURE_MIP_CHAIN` (shared library) | capture: level-0-only, interactive: full chain | Material-texture mip policy (`1`/`on` full chain, `0`/`off` level 0 only). `--output` captures disable material LOD and only sample LOD 0, so they skip storing unused mip levels (~25 % texture memory saved; mip 0 and pixels unchanged). Set `1` when forcing `THEIA_MATERIAL_LOD=1` in a capture. Non-crash budget guards `HARMONIA_FAIL_OVER_BUDGET=1` and `HARMONIA_MAX_DEVICE_MEMORY_MIB` are documented in [Harmonia's README](../Harmonia/README.md#environment-variables) |
+| `THEIA_STATIC_HOST_MESH_DATA` | `release` (default) | Static CPU vertex/index host arrays (`MeshData`) are released after scene build (meshlets, emissive inventory, BLAS/TLAS already built; bounds cached so `objectAabb()` is unchanged), cutting host RAM/commit pressure by hundreds of MiB on heavy scenes. Dynamic (skinned/morphed) meshes always keep host arrays for deform/refit. Set `0` or `keep` to retain static host arrays for debugging/inspection. Never changes GPU buffers or images |
+| `HARMONIA_GPU_THROTTLE_PROFILE` (shared library) | `server` (full speed) | Set `courteous` or `desktop` on a desktop machine so renders yield GPU scheduling and give other apps idle time: low Vulkan 1.4 global queue priority (probed, with fallback), low per-queue priority, WDDM below-normal GPU process class on Windows, and `80%` duty-cycle captures. Individual overrides: `HARMONIA_GPU_LOW_PRIORITY=0\|1`, `HARMONIA_THROTTLE_DUTY_PCT=1..100` (`100` = no sleeps), `HARMONIA_THROTTLE_MAX_SLEEP_MS` (default `100`). Never changes pixels or frame indices; details in [Harmonia's README](../Harmonia/README.md#environment-variables) |
 
 The toggles of the shared library that Theia runs with — the pipeline binary cache
 (`HARMONIA_PIPELINE_BINARY_CACHE`), frame timing and present-timing telemetry — are documented in
@@ -754,7 +757,12 @@ gallery with validation on and runs the Vulkan validation gate.
 
 Tests are serialised and the GPU jobs (renders, the gallery, parity comparisons) saturate the GPU.
 Run one job at a time and one repository's test suite at a time. A capture lowers its own CPU
-priority, which helps during the capture but is no licence for two captures at once.
+priority, which helps during the capture but is no licence for two captures at once. On a desktop
+machine that must stay responsive to other applications while a batch capture runs, set
+`HARMONIA_GPU_THROTTLE_PROFILE=courteous` (low Vulkan global queue priority, low per-queue priority,
+WDDM below-normal GPU process priority, and a `80%` duty-cycle target; `HARMONIA_THROTTLE_DUTY_PCT`
+adjusts the duty cycle, `server` stays full speed). See [Running](#running) and
+[Harmonia's README](../Harmonia/README.md#environment-variables).
 
 ---
 

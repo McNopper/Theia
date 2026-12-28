@@ -57,12 +57,18 @@ TEST_F(RtFixture, Scene_StaticBuildReleasesMeshLocalInputs) {
     ASSERT_NE(meshIndex, std::numeric_limits<std::uint32_t>::max());
     ASSERT_NE(scene.addInstance(meshIndex, harmonia::scene::Transform{}, material),
               std::numeric_limits<std::uint32_t>::max());
+    const harmonia::scene::Aabb expectedBounds = scene.meshes()[meshIndex]->objectAabb();
     ASSERT_EQ(scene.build(deviceCtx(), commandPool()), VK_SUCCESS);
 
     const auto* mesh = dynamic_cast<const harmonia::scene_rt::TriangleMesh*>(scene.meshes()[meshIndex].get());
     ASSERT_NE(mesh, nullptr);
     EXPECT_FALSE(mesh->vertexBuffer().isValid()) << "static BLAS input must be released after the scene build";
     EXPECT_FALSE(mesh->indexBuffer().isValid()) << "static BLAS input must be released after the scene build";
+    EXPECT_TRUE(mesh->data().vertices.empty()) << "static CPU vertex array released by default";
+    EXPECT_TRUE(mesh->data().indices.empty()) << "static CPU index array released by default";
+    ASSERT_TRUE(mesh->data().bounds.has_value());
+    EXPECT_FLOAT_EQ(mesh->objectAabb().min.x, expectedBounds.min.x);
+    EXPECT_FLOAT_EQ(mesh->objectAabb().max.x, expectedBounds.max.x);
 }
 
 TEST_F(RtFixture, Scene_DynamicBuildRetainsMeshLocalInputsForRefit) {
@@ -85,6 +91,8 @@ TEST_F(RtFixture, Scene_DynamicBuildRetainsMeshLocalInputsForRefit) {
     ASSERT_TRUE(mesh->indexBuffer().isValid());
     EXPECT_EQ(mesh->refitBlas(deviceCtx(), commandPool()), VK_SUCCESS)
         << "dynamic mesh must retain valid BLAS update inputs";
+    EXPECT_FALSE(mesh->data().vertices.empty()) << "dynamic mesh must retain host CPU vertices";
+    EXPECT_FALSE(mesh->data().indices.empty()) << "dynamic mesh must retain host CPU indices";
 }
 
 TEST_F(RtFixture, Scene_SynthesizesLightFromEmissiveMesh) {
