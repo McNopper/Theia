@@ -15,12 +15,21 @@ a parity difference is almost always caused by an input that one renderer assemb
 (camera, exposure, scene data), not by the estimator.
 
 ```mermaid
+---
+config:
+  layout: grid
+---
 flowchart LR
-    SM["slang-math<br/>math"] --> A["Aether<br/>file format"]
+    SM["slang-math<br/>math"]@{ row: 2, column: 1 }
+    A["Aether<br/>file format"]@{ row: 2, column: 2 }
+    H["Harmonia<br/>shared Vulkan library"]@{ row: 3, column: 3 }
+    Hy["Hyperion<br/>offline path tracer · reference"]@{ row: 2, column: 4 }
+    T["<b>Theia</b><br/>real-time renderer"]@{ row: 4, column: 4 }
+    SM --> A
     SM --> H
-    A --> H["Harmonia<br/>shared Vulkan library"]
-    H --> Hy["Hyperion<br/>offline path tracer · reference"]
-    H --> T["<b>Theia</b><br/>real-time renderer"]
+    A --> H
+    H --> Hy
+    H --> T
 ```
 
 Aether and Harmonia are consumed through CMake `FetchContent`. The application is a thin
@@ -42,7 +51,7 @@ accumulation, denoiser, tone mapping and presentation.
 | `src/theia/scene/` | `Scene`: meshlets, GPU buffers, BLAS and TLAS |
 | `shaders/gi.comp.slang` | The GI stage: direct-light reservoir, path reservoir, shifts |
 | `shaders/forward_render.frag.slang` | Forward shading |
-| `ARCHITECTURE.md` | Layers, modules and the machine-checked include contract |
+| `ARCHITECTURE.md` | Theia's detailed design: layers, modules and the machine-checked include contract, the frame, the GPU scene, the host wiring. The whole engine (system architecture, software architecture; static and dynamic views) is described once in [Harmonia's ARCHITECTURE.md](https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md) |
 
 The stage order is fixed: GI pass, motion vectors, TAA, then the shared accumulation, denoiser and
 tone mapper. Motion vectors and TAA are recorded in `Application::onSceneFrameReady`, after the GI

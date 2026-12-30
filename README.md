@@ -103,36 +103,24 @@ Archive (ORCA), licensed under CC BY 4.0.
 
 ## The repository family
 
-Theia is the real-time renderer in a family of five repositories. Arrows point in the direction of
-dependency:
-
-```mermaid
-flowchart LR
-    SM["slang-math<br/>math"] --> A["Aether<br/>file format"]
-    SM --> H
-    A --> H["Harmonia<br/>shared Vulkan library"]
-    H --> Hy["Hyperion<br/>offline path tracer · reference"]
-    H --> T["<b>Theia</b><br/>real-time renderer"]
-```
-
-| Repository | Role |
-|------------|------|
-| [slang-math](https://github.com/McNopper/slang-math) | Math library, the leaf dependency |
-| [Aether](https://github.com/McNopper/Aether) | File formats (scenes, materials, cameras, presets in TOML) and asset loaders; no Vulkan |
-| [Harmonia](https://github.com/McNopper/Harmonia) | Shared Vulkan library: application host, scene loading, shaders, the BSDF and path integrator both renderers call |
-| [Hyperion](https://github.com/McNopper/Hyperion) | Offline path tracer; the reference Theia converges to |
-| Theia | This repository: the real-time renderer |
+Theia is the real-time renderer in a family of five repositories: slang-math (the math library),
+Aether (the file formats), Harmonia (the shared Vulkan library), Hyperion (the offline path tracer
+Theia converges to) and Theia. Each repository depends only on the ones below it in the chain
+slang-math → Aether → Harmonia → Theia and Hyperion; the two renderers never depend on each
+other. The whole engine — its system architecture, software architecture and the host contract a
+renderer plugs into — is described once, top-down with static and dynamic views, in
+[Harmonia's ARCHITECTURE.md](https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md).
+Theia's own detailed design (layers, the frame, the GPU scene, the host wiring) is in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 Theia fetches Aether and Harmonia with CMake `FetchContent`, pinned to release tags in
 `CMakeLists.txt`; slang-math arrives through Harmonia. The current released version is
 **`v1.3.0-pre-alpha`** (`project(theia VERSION 1.3.0)`); its release commit pins Aether and
 Harmonia `GIT_TAG` to `v1.3.0-pre-alpha` (slang-math `v1.0.0-pre-alpha` via Harmonia; GoogleTest
-`v1.15.2`). The application is a thin subclass of the
-shared `harmonia::app::App` host. Harmonia owns the window, swapchain, HDR image, scene loading,
-accumulation, denoiser, tone mapping and presentation; Theia injects its renderer through the
-`harmonia::app::IRenderer` interface and owns everything specific to a rasterizer: the meshlet
-scene layout, the culling, the forward pass and the global-illumination pass. Code that both
-renderers need identically belongs in Harmonia; Theia never includes Hyperion.
+`v1.15.2`). The application is a thin subclass of the shared `harmonia::app::App` host: Harmonia
+owns the window, swapchain, HDR image, scene loading, accumulation, denoiser, tone mapping and
+presentation; Theia owns everything specific to a rasterizer: the meshlet scene layout, the
+culling, the forward pass and the global-illumination pass.
 
 ## How it works
 
@@ -182,24 +170,10 @@ described in [Harmonia's README](../Harmonia/README.md#presentation-stages-and-t
 
 ### Frame pipeline
 
-```mermaid
-flowchart TD
-    T["Animation tick<br/>camera node, deformation, TLAS update"] --> L["Light culling<br/>LightCuller"]
-    L --> C["Instance frustum cull<br/>GpuCullPass"]
-    C --> P1["Opaque pass 1<br/>meshlets visible last frame, sky"]
-    P1 --> Z["Hi-Z pyramid<br/>HiZPass"]
-    Z --> P2["Opaque pass 2<br/>remaining meshlets, Hi-Z test"]
-    P2 --> TP["Transparent pass"]
-    TP --> GI["GI compute pass<br/>GiPass"]
-    GI --> MV["Motion vectors<br/>MotionVectorPass"]
-    MV --> TAA["TAA<br/>only while the camera moves"]
-    TAA --> ACC["Accumulation<br/>shared stage"]
-    ACC --> DEN["A-SVGF denoiser<br/>shared stage"]
-    DEN --> GLR["Lens glare<br/>shared stage, with --glare"]
-    GLR --> TM["Tone map and present<br/>shared stage"]
-```
-
-The renderer-owned stages are recorded in `src/demo/Application.cpp`. Accumulation, denoiser, glare
+The stage order is a diagram in [ARCHITECTURE.md, The frame in Theia](ARCHITECTURE.md#the-frame-in-theia):
+animation tick, light culling, instance frustum cull, opaque pass 1, Hi-Z pyramid, opaque pass 2,
+transparent pass, GI pass, motion vectors, TAA, then the shared accumulation, denoiser, glare and
+tone map. The renderer-owned stages are recorded in `src/demo/Application.cpp`. Accumulation, denoiser, glare
 and tone mapping belong to Harmonia's `App`. The order is fixed: motion vectors and TAA are recorded in
 `Application::onSceneFrameReady`, after the GI pass and all of its continuation batches have
 completed, because both read the HDR image the GI pass writes. When the device has a dedicated
