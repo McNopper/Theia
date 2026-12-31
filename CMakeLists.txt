@@ -559,37 +559,34 @@ if(PROJECT_IS_TOP_LEVEL)
         add_test(NAME test_tidy
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_tidy.py)
         set_tests_properties(test_tidy PROPERTIES SKIP_RETURN_CODE 77 LABELS analysis RUN_SERIAL TRUE)
-        # The architecture gate (LOCAL ONLY - not a CI gate): the engine and
-        # the ARCHITECTURE.md contract are vendored in the repo, but the gate
-        # runs from a per-user engine install (the paths below). Machines
-        # without that install - e.g. CI runners - skip registration.
-        set(CHECK_ARCH_ENGINE "")
-        foreach(_cand "$ENV{USERPROFILE}/.config/opencode/skills/check-arch/scripts/check_arch.py"
-                      "$ENV{HOME}/.config/opencode/skills/check-arch/scripts/check_arch.py")
-          if(EXISTS "${_cand}")
-            set(CHECK_ARCH_ENGINE "${_cand}")
-            break()
-          endif()
+        # The architecture gate: the engine (tools/check_arch.py) and the
+        # ARCHITECTURE.md contract are vendored in this repository, so the
+        # gate needs no per-user install and runs everywhere, CI included.
+        add_test(NAME test_arch
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_arch.py
+                         --repo "${CMAKE_SOURCE_DIR}" --doc "${CMAKE_SOURCE_DIR}/ARCHITECTURE.md")
+        set_tests_properties(test_arch PROPERTIES SKIP_RETURN_CODE 77 LABELS analysis RUN_SERIAL TRUE)
+        # The documentation gate: tools/check_docs_refs.py is vendored too.
+        # A link that resolves to nothing always fails; --strict promotes a
+        # dangling backticked path to a finding as well.
+        add_test(NAME test_docs_refs
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_docs_refs.py
+                         "${CMAKE_SOURCE_DIR}" --strict)
+        set_tests_properties(test_docs_refs PROPERTIES SKIP_RETURN_CODE 77 LABELS analysis RUN_SERIAL TRUE)
+        # The dead-code gate runs the vendored snapshot in family mode: a
+        # header that only another repository includes is not dead, so the
+        # gate needs the sibling checkouts next to this repository. A
+        # checkout without siblings (a CI runner) skips the registration.
+        get_filename_component(CHECK_DEAD_FAMILY "${CMAKE_SOURCE_DIR}" DIRECTORY)
+        set(CHECK_DEAD_SIBLINGS "")
+        file(GLOB _check_dead_entries LIST_DIRECTORIES true "${CHECK_DEAD_FAMILY}/*")
+        foreach(_entry IN LISTS _check_dead_entries)
+            get_filename_component(_entry_abs "${_entry}" ABSOLUTE)
+            if(IS_DIRECTORY "${_entry_abs}" AND NOT _entry_abs STREQUAL CMAKE_SOURCE_DIR)
+                list(APPEND CHECK_DEAD_SIBLINGS "${_entry_abs}")
+            endif()
         endforeach()
-        if(CHECK_ARCH_ENGINE)
-            add_test(NAME test_arch
-                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_arch.py
-                             --repo "${CMAKE_SOURCE_DIR}" --doc "${CMAKE_SOURCE_DIR}/ARCHITECTURE.md")
-            set_tests_properties(test_arch PROPERTIES SKIP_RETURN_CODE 77 LABELS analysis RUN_SERIAL TRUE)
-        endif()
-        # The dead-code gate (LOCAL ONLY - not a CI gate): the canonical engine
-        # is the per-user check-dead skill (same model as test_arch); the repo
-        # runs its vendored snapshot. Machines without the skill skip
-        # registration.
-        set(CHECK_DEAD_ENGINE "")
-        foreach(_cand "$ENV{USERPROFILE}/.config/opencode/skills/check-dead/scripts/check_dead.py"
-                      "$ENV{HOME}/.config/opencode/skills/check-dead/scripts/check_dead.py")
-          if(EXISTS "${_cand}")
-            set(CHECK_DEAD_ENGINE "${_cand}")
-            break()
-          endif()
-        endforeach()
-        if(CHECK_DEAD_ENGINE)
+        if(CHECK_DEAD_SIBLINGS)
             add_test(NAME test_dead
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_dead.py
                              --repo "${CMAKE_SOURCE_DIR}"

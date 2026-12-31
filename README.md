@@ -658,9 +658,11 @@ with `RUN_SERIAL`.
 | `cmake --build build --target verify-full` | Build, unfiltered `ctest` (includes on-demand `FrameFixture` tests!), `format-check`, `cppcheck` and `tidy`; use `ctest -E "FrameFixture"` plus the check targets for the non-long selection | non-zero on any failure |
 | `python tools/coverage.py` | Builds an instrumented tree configured with `-DTHEIA_COVERAGE=ON`, runs the tests and prints the coverage report for `src/` | 0 report, 1 failure, 77 LLVM tools missing, 2 usage |
 
-`ctest` registers `check_tidy.py` as `test_tidy`, and the architecture and dead-code checks as
-`test_arch` and `test_dead` (all with label `analysis`). The latter two are registered only where the
-per-user check-arch and check-dead engines are installed, so CI does not run them. Sanitizers are
+`ctest` registers `check_tidy.py` as `test_tidy`, the architecture check as `test_arch`, the
+documentation-reference check (`tools/check_docs_refs.py`, vendored like the others) as
+`test_docs_refs` and the dead-code check as `test_dead` (all with label `analysis`). `test_arch`
+and `test_docs_refs` are registered in every checkout and run as a step of the CI lint job;
+`test_dead` is registered where the sibling checkouts exist next to the repository. Sanitizers are
 available for Clang and GCC configures with `-DTHEIA_SANITIZER=address`, `undefined` or `thread`.
 The tools are described in [tools/README.md](tools/README.md).
 

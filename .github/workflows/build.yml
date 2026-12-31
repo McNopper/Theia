@@ -64,6 +64,13 @@ jobs:
       - name: vcpkg advisories (OSV)
         run: python Harmonia/tools/check_vcpkg_advisories.py vcpkg.json
 
+      - name: architecture and documentation gates
+        # vendored engines, no per-user install: the module contract against
+        # the include graph, and every Markdown link and backticked path.
+        run: |
+          python tools/check_arch.py --repo . --doc ARCHITECTURE.md
+          python tools/check_docs_refs.py . --strict
+
       - name: actionlint
         run: actionlint .github/workflows/build.yml
 

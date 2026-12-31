@@ -25,7 +25,7 @@ is missing, and `ctest` treats it as a skip.
 
 ### `check_arch.py`
 
-The vendored engine (version 1.5.1) of the check-arch skill. It reads the `#include` lines of every
+The vendored engine (version 1.5.2) of the check-arch skill. It reads the `#include` lines of every
 `.hpp` and `.cpp` file under `src/` and compares the resulting graph with the contract in the `arch`
 block of `ARCHITECTURE.md`. The rules of the block are explained in
 [ARCHITECTURE.md](../ARCHITECTURE.md).
@@ -46,10 +46,25 @@ Output: one line per violation — an include along an undeclared edge, an edge 
 layer stack, an include cycle, a file that belongs to no module, a file above the line limit, a
 forbidden include, or a diagram section that differs from the generated one. With `--report`, the
 smell proxies follow (large module, hub, mutual pair, orphan); they are information and never fail
-the check. `ctest` registers the script as `test_arch` where the check-arch engine is installed in
-the user's opencode skills directory.
+the check. `ctest` registers the script as `test_arch` in every checkout, and the CI lint job
+runs the same command; the engine is vendored, so no per-user installation is needed.
 
 Exit codes: 0 clean, 1 violations, 2 usage or contract error, 77 skipped.
+
+### `check_docs_refs.py`
+
+The vendored engine of the documentation-reference check (the same file in every repository of
+the family). It reads every tracked Markdown file and reports a relative link that resolves to no
+file, and with `--strict` a backticked, path-like token that names no tracked file. The truth is
+the clean checkout (`git ls-files`); the settings are in `.check-docs-refs.toml` at the root.
+
+```powershell
+python tools/check_docs_refs.py . --strict
+python tools/check_docs_refs.py . --local      # accept generated artifacts in the working tree
+```
+
+`ctest` registers the script as `test_docs_refs` in every checkout; the CI lint job runs the
+same command. Exit codes: 0 clean, 2 findings, 1 usage or I/O error.
 
 ### `check_dead.py`
 
@@ -67,7 +82,8 @@ python tools/check_dead.py --family .. --report
 `--family DIR` names the directory that holds the sibling repositories. A header with no consumer in
 this repository is then checked against the siblings' include graphs; a header that a sibling
 includes is listed as rescued and is not a finding. `ctest` registers the script as `test_dead` with
-`--family` set to the parent of the repository, where the check-dead engine is installed.
+`--family` set to the parent of the repository, where sibling checkouts exist there; a checkout
+without siblings (a CI runner) skips the registration.
 
 A finding that is justified goes into `check_dead.exceptions`, one line per finding:
 `<orphan-headers|never-compiled|fetchcontent> <glob-or-name> <reason>`. The file is empty.
