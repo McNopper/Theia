@@ -226,7 +226,11 @@ flowchart TB
 - **Raster.** There is no depth prepass: opaque pass 1 shades fully, and its depth feeds the
   Hi-Z pyramid that pass 2 tests against. Draws are issued GPU-driven, through
   `vkCmdExecuteGeneratedCommandsEXT` or `vkCmdDrawMeshTasksIndirectEXT`; one draw sequence covers
-  all instances of a mesh.
+  all instances of a mesh. The fragment populates its material through the shared OpenPBR surface
+  module (`applyOpenPbrTextureMaps`, `Harmonia/shaders/surface.slang`), the call the GI pass and
+  Hyperion make, with the mesh stage passing the object-space position of the vertex as a varying
+  for the texture projections; direct lighting under the analytic lights therefore reads the same
+  maps and texture metadata as indirect lighting and as the reference renderer.
 - **GI.** The GI pass is the only source of indirect light, reflections, occlusion and
   transmission. When the device has a separate compute queue family and the frame runs no
   manifold sampling, the pass is submitted to that queue in `onBeforeSceneStages()` and overlaps
@@ -276,7 +280,7 @@ A camera move, an animation tick or a resize restarts the accumulation through
 | `GpuMeshlet` (32 bytes) | one row per meshlet | vertex and triangle offset and count, object-space center and radius for the Hi-Z test |
 | Buffers | `instance`, `instanceBounds`, `material` (Harmonia `GpuMaterial`), `vertex` and `vertexRest`, `index`, `meshlet`, `meshletVertex`, `meshletTriangle`, `light`, `emissiveTriangle`, `emissiveCdf`, `instanceTransform` and `prevInstanceTransform` (motion), `objectId` | the whole scene in device-local memory; dynamic meshes keep their rest pose in `vertexRest` |
 | Acceleration structures | one BLAS per unique mesh (Harmonia `scene_rt`), one TLAS owned by `Scene` | refit per animation tick, rebuild every 128th update |
-| Descriptor sets | set 0 geometry, set 1 materials, lights and TLAS, set 2 environment and lens, set 3 bindless textures (2048 entries) | shared by the forward pass and the GI pass |
+| Descriptor sets | set 0 geometry, set 1 materials, lights, TLAS and the texture-metadata table (binding 6), set 2 environment and lens, set 3 bindless textures (2048 entries) | shared by the forward pass and the GI pass |
 
 The per-frame update path is `syncInstanceTransforms()` for animated instances and the TLAS refit
 or rebuild in `updateTlas()`; the rebuilt TLAS has a new address, so the current structure is

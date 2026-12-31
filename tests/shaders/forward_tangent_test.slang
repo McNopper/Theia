@@ -1,20 +1,22 @@
-// The frame of the anisotropy of the forward fragment shader
-// (shaders/forward_tangent.slang) against the frame the shared surface module builds for
-// the same surface, which the GI pass and Hyperion use. The fragment has no triangle: it
-// has the screen-space derivatives of its world position and UV. Over a triangle those
-// are linear combinations of the two edge deltas, with the same coefficients for the
-// positions and the UVs, so each case here feeds the shared `reconstructTriangleGeometry`
-// with the edges of a triangle and the Theia `uvTangent` with such a combination of them.
+// The geometry of a rasterized fragment that shaders/forward_tangent.slang derives, against the
+// geometry the shared surface module builds for the same surface, which the GI pass and Hyperion
+// use. The fragment has no triangle: it has the screen-space derivatives of its world position,
+// of its object-space position and of its UV. Over a triangle those are linear combinations of
+// the two edge deltas, with the same coefficients for the positions and the UVs, so each case
+// here feeds the shared reconstructors with the edges of a triangle and the Theia functions with
+// such a combination of them.
 //
-// Ten cases (thread t: case = t / 5, value = t % 5), one triangle each: a normal and a
+// Ten cases (thread t: case = t / 6, value = t % 6), one triangle each: a normal and a
 // texture coordinate that vary with the case; case 9 has degenerate texture coordinates.
-// Per case five float4:
+// Per case six float4:
 //   0  the tangent of Theia's frame       1  the tangent of the shared frame
 //   2  the tangent of the frame the forward shader built before (from the normal alone)
 //   3  (response of Theia's frame against the shared one, response of the old frame
 //      against the shared one, response of Theia's frame against the old one at
 //      anisotropy 0, the shared response itself) of the analytic-light BSDF evaluation
 //   4  (Theia's bitangent . the shared bitangent, tangent . normal, |tangent|, |bitangent|)
+//   5  (the object-space normal of the fragment . the shared one, an interpolated vertex
+//      normal . the shared one, -1 when the instance transform of the case mirrors, unused)
 
 import common;
 import math;
@@ -29,7 +31,7 @@ struct Push {
 };
 [[vk::push_constant]] Push pc;
 
-static const uint kValuesPerCase = 5u;
+static const uint kValuesPerCase = 6u;
 static const uint kCases = 10u;
 
 /// The frame the forward shader built from the vertex tangent when a mesh carries none:
@@ -89,6 +91,27 @@ void derivativePairs(Case c, out float3 dp1, out float3 dp2, out float2 duv1, ou
     duv2 = c.uv1 * -0.1 + c.uv2 * 0.9;
 }
 
+/// The instance transform of an object-space case: a rotation about Y by an angle that varies
+/// with the case, then one about X, a non-uniform scale, and on the odd cases a mirroring of x (a
+/// determinant below zero turns the winding, so the world-space and the object-space winding
+/// normals of the same triangle part sides).
+float3x3 instanceTransform(uint index) {
+    const float a = 0.9 * float(index);
+    const float3x3 aroundY = float3x3(cos(a), 0.0, -sin(a),
+                                      0.0, 1.0, 0.0,
+                                      sin(a), 0.0, cos(a));
+    const float3x3 aroundX = float3x3(1.0, 0.0, 0.0,
+                                      0.0, cos(a * 0.5), sin(a * 0.5),
+                                      0.0, -sin(a * 0.5), cos(a * 0.5));
+    const float3x3 scale = float3x3(1.7, 0.0, 0.0,
+                                    0.0, 0.6, 0.0,
+                                    0.0, 0.0, 2.3);
+    const float3x3 placed = mul(aroundY, mul(aroundX, scale));
+    const float mirror = (index & 1u) != 0u ? -1.0 : 1.0;
+    // The first row of the product, negated: a mirroring along x after the placement.
+    return float3x3(placed[0] * mirror, placed[1], placed[2]);
+}
+
 /// Sum of |f_A - f_B| over the light directions, over the sum of |f_ref|.
 float responseDifference(GpuMaterial mat, Case c, float3 nA, float3 tA, float3 bA, float3 nB, float3 tB, float3 bB,
                          float3 refT, float3 refB, out float response) {
@@ -108,6 +131,42 @@ float responseDifference(GpuMaterial mat, Case c, float3 nA, float3 tA, float3 b
     }
     response = total.x + total.y + total.z;
     return (difference.x + difference.y + difference.z) / max(response, 1.0e-20);
+}
+
+/// The object-space normal of the fragment against the shared one (value 5 of a case): the
+/// triangle of the case in the object space of an instance, placed by instanceTransform. The
+/// fragment's "derivatives" are the same mix of the object-space edges and of the world-space
+/// ones (the transform of the former); the shared reference is the geometry the traced paths
+/// reconstruct from the object-space vertices, and the winding normal they take from the
+/// world-space ones.
+float4 objectNormalCase(uint index) {
+    const float3x3 m = instanceTransform(index);
+    const float3 o0 = float3(0.0, 0.0, 0.0);
+    const float3 o1 = float3(1.3, 0.4, -0.7) * (0.5 + 0.1 * float(index));
+    const float3 o2 = float3(-0.6, 2.1, 0.9);
+    const float3 p0 = mul(m, o0);
+    const float3 p1 = mul(m, o1);
+    const float3 p2 = mul(m, o2);
+
+    const float3 dpxO = o1 * 0.7 + o2 * 0.2;
+    const float3 dpyO = o1 * -0.1 + o2 * 0.9;
+    const float3 dpxW = mul(m, dpxO);
+    const float3 dpyW = mul(m, dpyO);
+
+    const float3 bary = float3(0.2, 0.3, 0.5);
+    const TriangleGeometry g = reconstructTriangleGeometry(
+        p0, p1, p2, float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0),
+        float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0), bary);
+    const TriangleObjectGeometry object = reconstructTriangleObjectGeometry(o0, o1, o2, bary);
+
+    const float3 fragment = fragmentObjectNormal(dpxO, dpyO, dpxW, dpyW, g.geoNormal);
+    // The control: an interpolated vertex normal, turned from the face normal by 30 degrees
+    // toward the triangle's first edge. It is what a varying of the vertex normals gives on a
+    // smooth mesh, and it is not the geometric normal.
+    const float3 inPlane = o1 - object.normal * dot(object.normal, o1);
+    const float3 tilted = normalize(object.normal * cos(0.5235987756) + normalize(inPlane) * sin(0.5235987756));
+    return float4(dot(fragment, object.normal), dot(tilted, object.normal),
+                  (index & 1u) != 0u ? -1.0 : 1.0, 0.0);
 }
 
 [shader("compute")]
@@ -149,5 +208,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     if (value == 4u) {
         pc.outputs[t] = float4(dot(Bn, Bs), dot(Tn, c.N), length(Tn), length(Bn));
+    }
+    if (value == 5u) {
+        pc.outputs[t] = objectNormalCase(index);
     }
 }

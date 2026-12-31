@@ -151,7 +151,9 @@ bool ForwardRenderer::createDescriptorSetLayouts() {
         return false;
     }
 
-    const std::array<VkDescriptorSetLayoutBinding, 6> matBindings{
+    // Set 1: the material / lighting buffers; binding 6 is the scene's texture-metadata table the
+    // fragment shader's shared surface sampler reads (the GI pass binds it at its reserved 22).
+    const std::array<VkDescriptorSetLayoutBinding, 7> matBindings{
         VkDescriptorSetLayoutBinding{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         VkDescriptorSetLayoutBinding{1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         VkDescriptorSetLayoutBinding{2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
@@ -159,6 +161,7 @@ bool ForwardRenderer::createDescriptorSetLayouts() {
         VkDescriptorSetLayoutBinding{4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         VkDescriptorSetLayoutBinding{
             5, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        VkDescriptorSetLayoutBinding{6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     };
     if (!createOneSetLayout(matBindings, {}, "Failed to create material descriptor set layout", m_desc.matSetLayout)) {
         m_desc.meshSetLayout.reset();
@@ -195,9 +198,9 @@ bool ForwardRenderer::createDescriptorSetLayouts() {
         return false;
     }
 
-    // MOD1: descriptor buffers (replaces the pool + allocated sets).
+    // MOD1: descriptor buffers (replaces the pool + allocated sets); the material set spans bindings 0..6.
     if (!m_desc.mesh.init(*m_ctx, m_desc.meshSetLayout.get(), 12, "theia.fwd.mesh.descBuf") ||
-        !m_desc.mat.init(*m_ctx, m_desc.matSetLayout.get(), 6, "theia.fwd.mat.descBuf") ||
+        !m_desc.mat.init(*m_ctx, m_desc.matSetLayout.get(), 7, "theia.fwd.mat.descBuf") ||
         !m_desc.ibl.init(*m_ctx, m_desc.iblSetLayout.get(), 9, "theia.fwd.ibl.descBuf") ||
         !m_desc.texture.init(*m_ctx, m_desc.textureSetLayout.get(), 1, "theia.fwd.texture.descBuf")) {
         harmonia::core::Logger::error("Failed to create descriptor buffers");
@@ -904,6 +907,9 @@ void ForwardRenderer::updateSceneDescriptors(VkCommandBuffer /*cmd*/) {
     writeOptional(m_desc.mat, 3, tileLightCountsBuf);
     writeOptional(m_desc.mat, 4, tileLightIndicesBuf);
     m_desc.mat.writeAccelerationStructure(*m_ctx, 5, sceneTlas);
+    // The texture-metadata table; a scene without one has no buffer, which writes a null descriptor
+    // that a material without a metadata row never reads (materialTextureMeta).
+    m_desc.mat.writeStorageBufferHandle(*m_ctx, 6, m_scene->textureMetadataBuffer());
 
     // IBL set (set 2) — bindings 3,4 written in setEnvironment(); 6,7 here.
     writeOptional(m_desc.ibl, 6, envMarginalCdfBuf);

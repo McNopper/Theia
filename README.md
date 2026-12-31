@@ -203,14 +203,23 @@ fullscreen pass draws the environment panorama as background when the scene has 
 
 `shaders/forward_render.frag.slang` shades a fragment with:
 
-- the bindless material texture maps, sampled explicitly at mip level 0;
+- the material populated by the shared OpenPBR surface module
+  (`Harmonia/shaders/surface.slang`, `applyOpenPbrTextureMaps`), the call the GI pass
+  (`shaders/gi.comp.slang`) and Hyperion (`Hyperion/shaders/closesthit.slang`) make for the same surface:
+  every value map, the emission maps, the opacity mask, the normal map in the frame of the texture
+  tangent, the tangent maps, the coat frame and the authored OpenPBR vectors, each map sampled
+  explicitly at mip level 0, at its own texture coordinates (UV transform, projection) and through
+  its own combined image sampler (wrap modes, filter), so direct lighting under the analytic lights
+  reads the material exactly as indirect lighting does ([Material model](#material-model));
 - a stochastic coverage test for `geometry_opacity`: the fragment is discarded with probability
   1 − α, so a cutout converges to the same image as in Hyperion;
 - one-sided emission, visible only from the emitting side;
 - direct lighting from the scene's analytic lights: point, spot and directional lights are
   evaluated analytically, rect lights are integrated numerically over an 11×11 grid. Each light is
   shadowed by a ray-traced shadow ray (an inline ray query that accumulates the transmittance of
-  cutouts it crosses) and modulated by the per-lobe bump/terminator factor inside shared `evalBSDF`. The lights are binned per frame
+  cutouts it crosses, each cutout's opacity read through the same shared module) and modulated by
+  the per-lobe bump/terminator factor inside shared `evalBSDF`, which evaluates the coat lobe in
+  the coat frame and the base lobe in the base frame. The lights are binned per frame
   into 16×16-pixel screen tiles with at most 128 lights per tile (`LightCuller`,
   `shaders/light_cull.comp.slang`); directional lights go into every tile. When no tile data exists,
   the fragment loops over all lights.
@@ -445,17 +454,29 @@ the material is evaluated on the rasterized primary:
   pass applies the same coverage test at the primary vertex. A mesh may carry an authored opacity
   micromap. It only accelerates ray traversal and does not change the result; a scene that uses one
   needs `VK_KHR_opacity_micromap`.
-- The raster primary samples its maps explicitly at mip level 0 (as Hyperion does). Forward applies
-  15 of the 18 `map_*` texture maps (`shaders/forward_render.frag.slang`): all but `map_geometry_coat_normal`,
-  `map_geometry_tangent` and `map_geometry_coat_tangent`, with `map_specular_roughness` and
-  `map_base_metalness` overriding the ORM channels. Those three maps and the coat vector inputs are
-  applied on the ray-traced paths (Theia GI and Hyperion) by the shared `Harmonia/shaders/surface.slang`
-  (`PLAN.md`, known limitations).
+- The raster primary samples its maps explicitly at mip level 0 (as Hyperion does). The forward
+  pass applies all 41 `map_*` slots through the shared `Harmonia/shaders/surface.slang`
+  (`applyOpenPbrTextureMaps` in `shaders/forward_render.frag.slang`), the same call the GI pass and
+  Hyperion make: the value maps, the emission maps, the opacity mask, the normal map, the
+  tangent maps (`map_geometry_tangent`, `map_geometry_coat_tangent`), the coat normal map and the
+  authored coat vectors, with `map_specular_roughness` and `map_base_metalness` overriding the ORM
+  channels. The analytic lights therefore evaluate the coat lobe in the coat frame and the base lobe
+  in the base frame, as every traced path does, and a map's UV transform and projection
+  (`<map>_uv_*`, `<map>_projection`) apply to direct light as to indirect light. The object-space
+  half of the texture coordinates (the box, sphere and tube projections) comes from the mesh stage:
+  the object-space position is a varying (`shaders/forward_render.mesh.slang`), and the
+  object-space geometric normal is taken from its screen-space derivatives and the winding side
+  (`fragmentObjectNormal`, `shaders/forward_tangent.slang`); a thin-lens primary, which re-traces
+  its hit, takes both from the traced triangle.
 - Textures are bindless: one combined image–sampler array with up to 2048 entries
   (`kMaxBindlessTextures` in `src/theia/renderer/RendererConstants.hpp`), bound to the forward pass
   as descriptor set 3 and to the GI pass at binding 13, and indexed with
-  `NonUniformResourceIndex`. A scene with more textures than the capacity logs an error that
-  names both counts (which fails the validation gate) and binds only the first 2048.
+  `NonUniformResourceIndex`. Each entry is the texture's own sampler, so its wrap modes and filter
+  (`<map>_wrap_u`, `<map>_wrap_v`, `<map>_filter`) apply wherever it is sampled. The per-map
+  texture-metadata table (UV transform and projection) reaches the forward pass on set 1, binding 6
+  (`src/theia/pipelines/ForwardRendererPipelines.cpp`) and the GI pass on its reserved binding 22. A
+  scene with more textures than the capacity logs an error that names both counts (which fails the
+  validation gate) and binds only the first 2048.
 
 ### Color pipeline
 

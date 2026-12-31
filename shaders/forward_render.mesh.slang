@@ -39,11 +39,15 @@ struct TaskPayload {
 struct MeshOutput {
     float4 pos           : SV_Position;
     float3 normal        : NORMAL;
-    float3 tangent       : TANGENT;
-    float  bitangentSign : TEXCOORD3;
     float3 worldPos      : TEXCOORD0;
     float2 uv            : TEXCOORD1;
     nointerpolation uint materialIdx : TEXCOORD2;
+    // The position in the object space of the instance, before the instance transform: the
+    // object-space half of the shared texture coordinates (the box, sphere and tube projections,
+    // TextureCoordinates). The rasterizer interpolates it with the perspective-correct weights of
+    // the fragment, which are those of the hit, so the fragment receives the position the traced
+    // paths interpolate from the object-space vertices (reconstructTriangleObjectGeometry).
+    float3 objectPos     : TEXCOORD3;
     nointerpolation uint instanceIdx : TEXCOORD4;
 };
 
@@ -175,11 +179,10 @@ void main(
         const float3 worldPos = mul(o2w, float4(v.position, 1.0)).xyz;
         verts[vi].pos           = mul(viewProj, float4(worldPos, 1.0));
         verts[vi].normal        = normalize(mul(normalMat, v.normal));
-        verts[vi].tangent       = normalize(mul(normalMat, float3(v.tangentX, v.tangentY, v.tangentZ)));
-        verts[vi].bitangentSign = v.bitangentSign;
         verts[vi].worldPos      = worldPos;
         verts[vi].uv            = v.uv;
         verts[vi].materialIdx   = inst.materialIndex;
+        verts[vi].objectPos     = v.position;
         verts[vi].instanceIdx   = instIdx;
     }
     for (uint ti = tig; ti < meshlet.triangleCount; ti += 64) {

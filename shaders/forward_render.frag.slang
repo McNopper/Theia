@@ -1,17 +1,21 @@
 // Fragment shader: OpenPBR BSDF direct lighting via evalBSDF() from Hyperion.
 // Direct lights (point/spot/directional/rect) evaluated analytically.
-// Rect lights are treated as point sources at their center for this initial pass;
-// LTC area-light integration is a planned optimization (Heitz 2016, Theia roadmap).
-// Exposure (1/(1.2*2^EV100)) applied here; ToneMapper curve runs in post.
+// Rect lights are integrated numerically over their surface (shadeRectLight).
+// Exposure (1/2^EV100) applied here; ToneMapper curve runs in post.
+//
+// The material at the fragment is populated by the shared OpenPBR surface module
+// (Harmonia/shaders/surface.slang, applyOpenPbrTextureMaps), the one call the GI pass and
+// Hyperion make for the same surface, so direct lighting under the analytic lights reads the
+// maps, their texture metadata and the coat frame exactly as the traced paths do.
 
-import common; // GpuMaterial, GpuLight, GpuEmissiveTriangle, kLight* constants
+import common; // GpuMaterial, GpuLight, GpuEmissiveTriangle, GpuTextureMeta, TextureCoordinates, kLight* constants
 import bsdf;   // evalBSDF() -- imports common + math transitively
 import bsdf_shared; // shared bump/terminator helpers (via bsdf)
 import math;   // fresnelDielectric()
 import rng;
 import env_sample;
-import surface;         // buildAnisotropyFrame — the frame of the anisotropy, as the traced paths build it
-import forward_tangent; // uvTangent: the tangent of the texture coordinates (shaders/forward_tangent.slang)
+import surface;         // the shared OpenPBR surface-frame populator (applyOpenPbrTextureMaps), as the GI pass and Hyperion call it
+import forward_tangent; // the triangle of a fragment from its screen-space derivatives: the tangent of the texture coordinates and the object-space normal (shaders/forward_tangent.slang)
 import thin_lens;       // the per-pixel thin-lens primary ray shared with GI
 
 [[vk::binding(8, 2)]] cbuffer LensBuffer {
@@ -56,6 +60,11 @@ cbuffer ForwardPC {
 [[vk::binding(4, 1)]] StructuredBuffer<uint> tileLightIndices;
 // Scene top-level acceleration structure for ray-traced shadows (inline ray query).
 [[vk::binding(5, 1)]] RaytracingAccelerationStructure t_tlas;
+/// The scene's texture-metadata table: rows of kMaterialTextureSlots GpuTextureMeta, one per
+/// material with a map whose UV transform or projection is not the identity (GpuMaterial::fuzzRoughPad.y
+/// is the material's row plus one). A null descriptor when no material has texture metadata; a
+/// material without a row never reads it (materialTextureMeta returns the identity).
+[[vk::binding(6, 1)]] StructuredBuffer<GpuTextureMeta> textureMeta;
 
 // Set 0 (shared geometry buffers): used by mesh shading and ray-hit reconstruction debug.
 [[vk::binding(0, 0)]] StructuredBuffer<GpuVertex>   vertices;
@@ -73,19 +82,44 @@ cbuffer ForwardPC {
 [[vk::binding(6, 2)]] StructuredBuffer<float> envMarginalCdf;
 [[vk::binding(7, 2)]] StructuredBuffer<float> envConditionalCdf;
 
-// Set 3: bindless material textures (base_color, normal, ORM, emission).
-// Indexed by GpuMaterial::textureIndices; kNoTexture (~0u) means "no map, use constant".
+// Set 3: bindless material textures, one combined image sampler per texture of the scene: every
+// `map_*` slot of every GpuMaterial indexes it, and each entry carries its texture's wrap modes
+// and filter (the host writes Texture::sampler() of that texture). Indexed with the slot's
+// bindless index; kNoTexture (~0u) means "no map, use constant".
 [[vk::binding(0, 3)]] Sampler2D t_bindless[];
 
+/// The geometry of the rasterized fragment, as the mesh stage emits it (forward_render.mesh.slang).
 struct FS_IN {
     float4 pos           : SV_Position;
     float3 normal        : NORMAL;
-    float3 tangent       : TANGENT;
-    float  bitangentSign : TEXCOORD3;
     float3 worldPos      : TEXCOORD0;
     float2 uv            : TEXCOORD1;
     nointerpolation uint materialIdx : TEXCOORD2;
+    // The position in the object space of the instance, before the instance transform: the
+    // object-space half of the shared texture coordinates (the box, sphere and tube projections).
+    float3 objectPos     : TEXCOORD3;
     nointerpolation uint instanceIdx : TEXCOORD4;
+};
+
+/// Bindless-texture fetcher for the shared surface module (ISurfaceTextureSampler): the forward
+/// pass's counterpart of the GI pass's TheiaTextureSampler and Hyperion's HyperionTextureSampler.
+/// Map slot `slot` of `mat`: its bindless index (materialTextureSlot), its per-map metadata (the
+/// UV transform and the projection, from the texture-metadata table; the identity for a material
+/// without a row), the lookup coordinates (textureCoordinates), the fetch through the texture's
+/// own combined image sampler (wrap modes and filter).
+///
+/// PERF8 (material LOD): explicit mip 0. The raster primary is the full-material class (whitepaper
+/// §7 Table 3) and must stay TEXEL-IDENTICAL with Hyperion's shared texsampler, which also fetches
+/// explicit mip 0, so implicit-LOD footprint filtering must not engage now that samplers expose the
+/// full mip range (Sampler maxLod) for the GI tier's conservative MIPs. The offscreen direct term
+/// is estimator-visible: an implicit trilinear fetch here drifted parity (measured SSIM 0.935 on
+/// cornell_textured_cube).
+struct ForwardTextureSampler : ISurfaceTextureSampler {
+    float4 sampleTex(GpuMaterial mat, uint slot, TextureCoordinates c) {
+        const uint idx = materialTextureSlot(mat, slot);
+        return t_bindless[NonUniformResourceIndex(idx)]
+            .SampleLevel(textureCoordinates(materialTextureMeta(mat, slot, textureMeta), c), 0.0);
+    }
 };
 
 /// Output: HDR color (target 0) + thin GBuffer (target 1).
@@ -145,34 +179,33 @@ bool isFiniteDir(float3 v) {
     return all(isfinite(v)) && dot(v, v) > 1.0e-12;
 }
 
-/// Interpolated UV of a triangle, from its BLAS primitive index within an instance.
-float2 triangleUv(uint instIdx, uint tri, float2 bary) {
+/// Texture coordinates of a triangle hit (a shadow-ray candidate, or the primary of a thin lens),
+/// from its BLAS primitive index within an instance: the interpolated UV and the object-space half
+/// (the vertices are object-space), through the shared reconstructors. So an opacity map with a
+/// UV transform or a projection resolves on a shadow ray exactly as on the camera path. NaN
+/// without a triangle (textureCoordinatesWithoutObjectSpace).
+TextureCoordinates triangleHitTextureCoordinates(uint instIdx, uint tri, float2 bary) {
     const GpuInstance inst = instances[instIdx];
     const uint base = inst.indexOffset + tri * 3u;
     if (base + 2u >= inst.indexOffset + inst.indexCount) {
-        return 0.0.xx;
+        return textureCoordinatesWithoutObjectSpace(0.0.xx);
     }
-    const float b1 = bary.x;
-    const float b2 = bary.y;
-    const float b0 = 1.0 - b1 - b2;
-    return vertices[indices[base + 0u]].uv * b0
-         + vertices[indices[base + 1u]].uv * b1
-         + vertices[indices[base + 2u]].uv * b2;
+    const float3 weights = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
+    const GpuVertex v0 = vertices[indices[base + 0u]];
+    const GpuVertex v1 = vertices[indices[base + 1u]];
+    const GpuVertex v2 = vertices[indices[base + 2u]];
+    const TriangleObjectGeometry object = reconstructTriangleObjectGeometry(v0.position, v1.position, v2.position, weights);
+    return triangleTextureCoordinates(object, v0.uv * weights.x + v1.uv * weights.y + v2.uv * weights.z);
 }
 
-/// OpenPBR presence weight α at a triangle hit (`geometry_opacity × map_geometry_opacity`).
-/// The fragment stage has no shared-surface sampler struct, so the map is fetched
-/// at mip 0 exactly as `evalGeometryOpacity` does for the RT paths.
+/// OpenPBR presence weight α at a triangle hit — the fragment stage's counterpart of the GI pass's
+/// triangleOpacity and Hyperion's shadow any-hit: the ONE shared `evalGeometryOpacity`
+/// (`geometry_opacity × map_geometry_opacity.a`, at the map's own coordinates, mip 0), so the
+/// cutout cannot drift between the camera path, the shadow rays and the two renderers.
 float triangleOpacity(uint instIdx, uint tri, float2 bary) {
-    const GpuMaterial mat = materials[instances[instIdx].materialIndex];
-    float alpha = saturate(mat.opacityFlagsPad.x);
-    const uint opacityTex = mat.textureIndices2.w;
-    if (opacityTex != kNoTexture) {
-        alpha *= saturate(t_bindless[NonUniformResourceIndex(opacityTex)]
-                              .SampleLevel(triangleUv(instIdx, tri, bary), 0.0)
-                              .w);
-    }
-    return alpha;
+    ForwardTextureSampler tex;
+    return evalGeometryOpacity(materials[instances[instIdx].materialIndex], tex,
+                               triangleHitTextureCoordinates(instIdx, tri, bary));
 }
 
 /// Trace a shadow ray against the scene TLAS using inline ray query.
@@ -273,7 +306,9 @@ float3 evalLightWi(GpuLight light, float3 worldPos, out float3 wi) {
 /// Visibility is evaluated per sample to preserve soft-shadow penumbra quality.
 /// Lo = ∫ f(wo,wi) · L · cos_i · cos_l / r² dA   (L = light.color·intensity [cd/m²], the scene's photometric scale)
 float3 shadeRectLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 wo,
-                      float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias, bool exiting, float3 meshN) {
+                      float3 N, float3 Ng, float3 T, float3 B,
+                      float3 coatN, float3 coatT, float3 coatB,
+                      float3 shadowOrigin, float shadowBias, bool exiting, float3 meshN) {
     const float3 Ln = normalize(light.direction); // emitter normal (toward scene)
 
     // Orthonormal tangent frame on the emitter plane: the canonical frame built
@@ -312,7 +347,7 @@ float3 shadeRectLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 w
             const float tMax = max(dist - shadowBias, shadowBias * 2.0);
             const float vis = traceDirectShadow(directionOrigin, wi, shadowBias, tMax);
             if (vis <= 0.0) continue;
-            acc += evalBSDF(mat, wo, wi, N, T, B, N, T, B, exiting, false, -1, meshN, Ng)
+            acc += evalBSDF(mat, wo, wi, N, T, B, coatN, coatT, coatB, exiting, false, -1, meshN, Ng)
                  * (light.intensity * abs(NdotL) * cosL * dA * vis / distSq);
         }
     }
@@ -321,11 +356,16 @@ float3 shadeRectLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 w
 
 /// Full direct-lighting contribution of one light, including shadow + BSDF.
 /// Rect lights use area integration; point/spot/directional use the point form.
+/// The frames are the resolved OpenPBR surface frame (SurfaceFrame): N/T/B the base frame,
+/// coatN/coatT/coatB the coat frame, meshN the unperturbed smooth normal and Ng the geometric
+/// normal for the per-lobe bump/terminator handling inside evalBSDF.
 float3 shadeOneLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 wo,
-                     float3 N, float3 Ng, float3 T, float3 B, float3 shadowOrigin, float shadowBias, bool exiting, float3 meshN) {
+                     float3 N, float3 Ng, float3 T, float3 B,
+                     float3 coatN, float3 coatT, float3 coatB,
+                     float3 shadowOrigin, float shadowBias, bool exiting, float3 meshN) {
     const uint lt = asuint(light.typeF);
     if (lt == kLightRect) {
-        return shadeRectLight(light, mat, worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, exiting, meshN);
+        return shadeRectLight(light, mat, worldPos, wo, N, Ng, T, B, coatN, coatT, coatB, shadowOrigin, shadowBias, exiting, meshN);
     }
 
     float3 wi;
@@ -339,7 +379,7 @@ float3 shadeOneLight(GpuLight light, GpuMaterial mat, float3 worldPos, float3 wo
         : max(length(light.position - worldPos) - light.halfWidth - shadowBias, shadowBias * 2.0);
     const float vis = traceDirectShadow(directionOrigin, wi, shadowBias, tMax);
     if (vis <= 0.0) return 0..xxx;
-    return evalBSDF(mat, wo, wi, N, T, B, N, T, B, exiting, false, -1, meshN, Ng) * Li * abs(NdotL) * vis;
+    return evalBSDF(mat, wo, wi, N, T, B, coatN, coatT, coatB, exiting, false, -1, meshN, Ng) * Li * abs(NdotL) * vis;
 }
 
 struct RayHitData {
@@ -351,6 +391,10 @@ struct RayHitData {
     float3 normal;
     float3 tangent;   ///< tangent of the texture coordinates, from the edges of the hit triangle
     float2 uv;
+    // The hit in the object space of the instance: its position and outward geometric normal, for
+    // the box, sphere and tube texture projections (TextureCoordinates).
+    float3 objectPosition;
+    float3 objectNormal;
 };
 
 RayHitData traceClosestHit(float3 originWs, float3 dirWs, float tMin, uint instanceMask,
@@ -364,6 +408,8 @@ RayHitData traceClosestHit(float3 originWs, float3 dirWs, float tMin, uint insta
     hit.normal = float3(0.0, 1.0, 0.0);
     hit.tangent = float3(1.0, 0.0, 0.0);
     hit.uv = float2(0.0, 0.0);
+    hit.objectPosition = 0.0.xxx;
+    hit.objectNormal = 0.0.xxx;
 
     const float3 rayDir = normalize(dirWs);
     RayDesc ray;
@@ -438,6 +484,12 @@ RayHitData traceClosestHit(float3 originWs, float3 dirWs, float tMin, uint insta
     hit.materialIdx = inst.materialIndex;
     hit.instanceIdx = instIdx;
     hit.uv = vertices[i0].uv * b0 + vertices[i1].uv * b1 + vertices[i2].uv * b2;
+    // The object-space half of the texture coordinates, through the shared reconstructor the GI
+    // pass and Hyperion use for their hits (the vertices are object-space).
+    const TriangleObjectGeometry object = reconstructTriangleObjectGeometry(
+        vertices[i0].position, vertices[i1].position, vertices[i2].position, float3(b0, b1, b2));
+    hit.objectPosition = object.position;
+    hit.objectNormal = object.normal;
     hit.hit = true;
     return hit;
 }
@@ -446,6 +498,10 @@ RayHitData tracePrimaryOpaqueHit(float3 originWs, float3 directionWs, float tMin
     return traceClosestHit(originWs, directionWs, tMin, kInstanceMaskAll, 0.0.xxxx, false);
 }
 
+/// The debug view of a re-traced primary hit (presentationParams.z = 2): its radiance under the
+/// analytic lights and its emission, from the material WITHOUT its maps and in its base frame
+/// (the base frame stands in for the coat frame) — a view of the hit reconstruction, not of the
+/// estimator path. The estimator path below populates the material through the shared module.
 float3 shadeHitRadianceWithWo(RayHitData hit, float3 wo, float shadowBias) {
     const GpuMaterial mat = materials[hit.materialIdx];
     const float3 N = normalize(hit.normal);
@@ -469,7 +525,7 @@ float3 shadeHitRadianceWithWo(RayHitData hit, float3 wo, float shadowBias) {
         if (skipSynthesizedEmissiveLights && i >= lensParams.analyticLightCount) {
             continue;
         }
-        directLo += shadeOneLight(lights[i], mat, hit.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !hit.frontFace, N);
+        directLo += shadeOneLight(lights[i], mat, hit.worldPos, wo, N, Ng, T, B, N, T, B, shadowOrigin, shadowBias, !hit.frontFace, N);
     }
 
     // Indirect lighting is supplied by the RT-GI compute stage; the forward pass emits
@@ -483,12 +539,14 @@ float3 shadeHitRadiance(RayHitData hit, float3 viewPos, float shadowBias) {
     return shadeHitRadianceWithWo(hit, viewPos - hit.worldPos, shadowBias);
 }
 
+/// A thin-lens primary hit stands in for the rasterized fragment: its surface data replaces the
+/// varyings (the object-space normal is per triangle and is returned by the caller's local).
 void applyPrimaryHit(RayHitData hit, inout FS_IN input, inout GpuMaterial mat) {
     if (hit.hit) {
         input.worldPos = hit.worldPos;
         input.normal = hit.normal;
-        input.tangent = hit.tangent;
         input.uv = hit.uv;
+        input.objectPos = hit.objectPosition;
         input.instanceIdx = hit.instanceIdx;
         input.materialIdx = hit.materialIdx;
         mat = materials[hit.materialIdx];
@@ -510,10 +568,15 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
         lensParams.lensRadius, lensParams.focusDistance, sampleDisk(randFloat2(lensSeed)));
     bool lensRayMiss = false;
     bool primaryOpacityResolved = false;
+    // The object-space geometric normal of the traced triangle when the thin lens replaced the
+    // fragment by a hit: the derivatives of the replaced position are no longer those of a
+    // triangle's plane, so that hit carries its own.
+    float3 tracedObjectNormal = 0.0.xxx;
     if (lensParams.lensRadius > 0.0) {
         const RayHitData lensHit = traceClosestHit(
             lensRay.origin, lensRay.direction, kRayEpsilon, kInstanceMaskAll, input.pos, true);
         if (lensHit.hit) {
+            tracedObjectNormal = lensHit.objectNormal;
             applyPrimaryHit(lensHit, input, mat);
             primaryOpacityResolved = true;
         } else {
@@ -566,140 +629,83 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
         return outDbg;
     }
 
-    // The tangent of the texture coordinates, from the screen-space derivatives of the
-    // fragment's world position and UV. Taken here, before the coverage test below: once
-    // a neighbour of the quad is discarded, the derivatives are undefined.
+    // What the fragment knows about its triangle: the screen-space derivatives of its
+    // interpolated attributes. Taken here, before the coverage test below: once a neighbour of
+    // the quad is discarded, the derivatives are undefined.
+    // The tangent of the texture coordinates (shaders/forward_tangent.slang): the direction of
+    // increasing u in the plane of the triangle, as the traced paths take it from its edges.
     const float3 textureTangent = fragmentUvTangent(input.worldPos, input.uv);
+    const float3 dpxWorld = ddx(input.worldPos);
+    const float3 dpyWorld = ddy(input.worldPos);
+    const float3 dpxObject = ddx(input.objectPos);
+    const float3 dpyObject = ddy(input.objectPos);
     if (lensRayMiss) {
         discard;
     }
 
-    // Normal-map frame: the interpolated vertex tangent, Gram-Schmidt
-    // re-orthogonalized against N. Fallback to a frame derived from N when the mesh
-    // provides no tangent (e.g. OBJ without UV). This frame perturbs the normal only;
-    // the frame of the anisotropy is built from the texture tangent further below.
-    // OpenPBR's geometry_normal (world space) replaces the vertex normal when it is authored; the
-    // zero vector is the default. Like the shared surface module, it is turned to face the viewer.
-    const bool authoredNormal = dot(mat.geometryNormal.xyz, mat.geometryNormal.xyz) > 0.0;
-    float3 N = authoredNormal ? normalize(mat.geometryNormal.xyz) : normalize(input.normal);
-    if (authoredNormal && dot(N, -lensRay.direction) < 0.0) {
-        N = -N;
-    }
-    float3 rawT = input.tangent - dot(input.tangent, N) * N;
-    float3 T;
-    if (dot(rawT, rawT) < 1e-8) {
-        const float3 up = abs(N.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-        T = normalize(cross(up, N));
-    } else {
-        T = normalize(rawT);
-    }
-    float3 B = normalize(cross(N, T) * input.bitangentSign);
+    // Outgoing direction: surface to camera.
+    const float3 wo = normalize(lensRay.origin - input.worldPos);
 
-    // --- Bindless material textures (base_color, normal, ORM, emission) ---
-    // Textures are pre-converted to linear Rec.2020 at load time, so no sRGB decode here.
-    // PERF8 (material LOD): explicit SampleLevel(..., 0.0) — the raster primary is the
-    // full-material class (whitepaper §7 Table 3) and must stay TEXEL-IDENTICAL with
-    // Hyperion's shared texsampler (texsampler.slang also fetches explicit mip 0), so
-    // implicit-LOD footprint filtering must not engage now that samplers expose the
-    // full mip range (Sampler maxLod) for the GI tier's conservative MIPs. The
-    // offscreen direct term is estimator-visible: an implicit trilinear fetch here
-    // drifts parity (measured SSIM 0.935 on cornell_textured_cube).
-    const uint baseColorTex = mat.textureIndices.x;
-    const uint normalTex     = mat.textureIndices.y;
-    const uint ormTex        = mat.textureIndices.z;
-    const uint emissionTex   = mat.textureIndices.w;
+    // ── The hit as the traced paths reconstruct it (surface.slang: reconstructTriangleGeometry,
+    //    reconstructTriangleObjectGeometry) ──
+    // The geometric normal from the outward winding, never turned to face the ray: the plane of
+    // the triangle is in the derivatives of the world position, and the side it is seen from is
+    // SV_IsFrontFace. With frontFace CCW and the projection y-flip, SV_IsFrontFace is true exactly
+    // when the fragment is viewed from the triangle's winding-normal side — the same side
+    // CommittedTriangleFrontFace() reports in the ray-query path (the B1 emission gate below
+    // relies on the same fact).
+    const float3 facetN = normalize(cross(dpxWorld, dpyWorld));
+    const float3 facetTowardViewer = dot(facetN, wo) >= 0.0 ? facetN : -facetN;
+    const float3 rawGeoNormal = isFrontFace ? facetTowardViewer : -facetTowardViewer;
+    // The smooth shading normal: the interpolated vertex normal, normalized, the geometric normal
+    // where it degenerates, turned to the side of the geometric normal.
+    float3 rawShadingNormal = input.normal;
+    rawShadingNormal = dot(rawShadingNormal, rawShadingNormal) > 1.0e-8 ? normalize(rawShadingNormal) : rawGeoNormal;
+    if (dot(rawShadingNormal, rawGeoNormal) < 0.0) {
+        rawShadingNormal = -rawShadingNormal;
+    }
+    // The hit in the object space of the instance, which the box, sphere and tube projections
+    // read (TextureCoordinates). Its position is the object-space vertex position as the
+    // rasterizer interpolated it: the perspective-correct weights are those of the hit, so it is
+    // the position the traced paths interpolate (reconstructTriangleObjectGeometry). Its normal
+    // is the triangle's geometric normal, which the traced paths take from the object-space edges
+    // of the hit; the fragment takes it from the derivatives of that position and the winding
+    // side (fragmentObjectNormal, shaders/forward_tangent.slang). The thin lens replaced the
+    // fragment by a traced hit: that one carries its triangle's own.
+    const float3 objectNormal = primaryOpacityResolved
+        ? tracedObjectNormal
+        : fragmentObjectNormal(dpxObject, dpyObject, dpxWorld, dpyWorld, rawGeoNormal);
+    TextureCoordinates textureCoords;
+    textureCoords.uv = input.uv;
+    textureCoords.objectPosition = input.objectPos;
+    textureCoords.objectNormal = objectNormal;
 
-    if (baseColorTex != kNoTexture) {
-        float4 bc = t_bindless[NonUniformResourceIndex(baseColorTex)].SampleLevel(input.uv, 0.0);
-        mat.baseColorWeight.xyz = bc.xyz;
-    }
-    if (ormTex != kNoTexture) {
-        // glTF ORM convention: r = occlusion, g = roughness, b = metalness.
-        float3 orm = t_bindless[NonUniformResourceIndex(ormTex)].SampleLevel(input.uv, 0.0).xyz;
-        mat.specularRoughAnisoIor.x = saturate(orm.y);
-        mat.baseMetalnessDiffRough.x = saturate(orm.z);
-    }
-    // A map of the input itself (map_specular_roughness, map_base_metalness) replaces that
-    // input's value after the ORM map, exactly as the shared surface module reads it.
-    if (mat.textureIndices5.x != kNoTexture) {
-        mat.specularRoughAnisoIor.x = saturate(t_bindless[NonUniformResourceIndex(mat.textureIndices5.x)].SampleLevel(input.uv, 0.0).r);
-    }
-    if (mat.textureIndices5.y != kNoTexture) {
-        mat.baseMetalnessDiffRough.x = saturate(t_bindless[NonUniformResourceIndex(mat.textureIndices5.y)].SampleLevel(input.uv, 0.0).r);
-    }
-    if (emissionTex != kNoTexture) {
-        mat.emissionColorLum.xyz *= t_bindless[NonUniformResourceIndex(emissionTex)].SampleLevel(input.uv, 0.0).xyz;
-    }
-    if (mat.textureIndices3.x != kNoTexture) {
-        mat.coatColorWeight.w = saturate(t_bindless[NonUniformResourceIndex(mat.textureIndices3.x)].SampleLevel(input.uv, 0.0).r);
-    }
-    if (mat.textureIndices3.y != kNoTexture) {
-        mat.transmissionColorWeight.w = saturate(t_bindless[NonUniformResourceIndex(mat.textureIndices3.y)].SampleLevel(input.uv, 0.0).r);
-    }
-    if (mat.textureIndices3.z != kNoTexture) {
-        mat.subsurfaceColorWeight.xyz = t_bindless[NonUniformResourceIndex(mat.textureIndices3.z)].SampleLevel(input.uv, 0.0).rgb;
-    }
-    if (mat.textureIndices3.w != kNoTexture) {
-        mat.subsurfaceColorWeight.w = saturate(t_bindless[NonUniformResourceIndex(mat.textureIndices3.w)].SampleLevel(input.uv, 0.0).r);
-    }
-    if (mat.textureIndices4.x != kNoTexture) {
-        mat.transmissionColorWeight.xyz = t_bindless[NonUniformResourceIndex(mat.textureIndices4.x)].SampleLevel(input.uv, 0.0).rgb;
-    }
-    if (mat.textureIndices4.y != kNoTexture) {
-        mat.transmissionScatter.xyz = t_bindless[NonUniformResourceIndex(mat.textureIndices4.y)].SampleLevel(input.uv, 0.0).rgb;
-    }
-    if (mat.textureIndices4.z != kNoTexture) {
-        mat.emissionColorLum.w *= max(t_bindless[NonUniformResourceIndex(mat.textureIndices4.z)].SampleLevel(input.uv, 0.0).r, 0.0);
-    }
-    if (mat.textureIndices4.w != kNoTexture) {
-        mat.fuzzColorWeight.w = saturate(t_bindless[NonUniformResourceIndex(mat.textureIndices4.w)].SampleLevel(input.uv, 0.0).r);
-    }
+    // ── Texture maps + shading frame: the shared OpenPBR populator ──
+    // The call the GI pass (gi.comp.slang, makeSurfaceHit) and Hyperion (closesthit.slang,
+    // shadeSurface) make for this surface, so the direct lighting of the analytic lights reads the
+    // material exactly as the traced paths do: every value map (base, specular, transmission,
+    // subsurface, coat, fuzz, thin film), the emission maps, the opacity mask, the normal map in
+    // the frame of the texture tangent, the tangent maps, the coat frame ([4] coat_normal, [6]
+    // coat_tangent, the authored coat vectors) and the authored geometry vectors, each map at its
+    // own texture coordinates (its UV transform and projection) through its own combined image
+    // sampler (its wrap modes and filter). `mat` receives the maps. The frame faces wo and carries
+    // the unperturbed mesh normal and the geometric normal that the per-lobe bump/terminator
+    // handling inside evalBSDF reads. Textures are pre-converted to linear in the working space
+    // at load time, so no decode here. Explicit mip 0 (ForwardTextureSampler, PERF8).
+    ForwardTextureSampler tex;
+    const SurfaceFrame f = applyOpenPbrTextureMaps(mat, tex, wo, rawShadingNormal, rawGeoNormal,
+                                                   textureTangent, textureCoords);
+    const float3 N = f.normal;    // the shading normal: faces wo, normal-mapped when a map is bound
+    const float3 T = f.T;         // the frame of the anisotropy
+    const float3 B = f.B;
     // Unperturbed smooth mesh normal before normal mapping (Cycles sd->N for bump handling).
-    const float3 meshN = N;
-    if (normalTex != kNoTexture) {
-        // Tangent-space normal map → world space using the TBN frame.
-        // glTF/OpenGL convention: +Y. Reconstruct Z for robustness against JPG artifacts.
-        float3 tn = t_bindless[NonUniformResourceIndex(normalTex)].SampleLevel(input.uv, 0.0).xyz * 2.0 - 1.0;
-        tn.z = sqrt(saturate(1.0 - tn.x * tn.x - tn.y * tn.y));
-        float3 perturbed = normalize(tn.x * T + tn.y * B + tn.z * N);
-        // Guard against degenerate/encoded normals that would flip the shading normal
-        // away from the geometric one (keeps NoV positive for front faces).
-        if (dot(perturbed, N) > 0.0) {
-            N = perturbed;
-            // Re-derive the tangent frame for the perturbed normal, guarding the
-            // degenerate case (tangent parallel to N) exactly like the initial frame
-            // above — an unguarded normalize() of a near-zero vector yields NaN.
-            float3 rawTn = input.tangent - dot(input.tangent, N) * N;
-            if (dot(rawTn, rawTn) < 1e-8) {
-                const float3 upN = abs(N.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-                T = normalize(cross(upN, N));
-            } else {
-                T = normalize(rawTn);
-            }
-            B = normalize(cross(N, T) * input.bitangentSign);
-        }
-    }
+    const float3 meshN = f.meshNormal;
+    // The geometric normal, for Chiang terminator handling (N above is the shaded normal).
+    const float3 Ng = f.geoNormal;
 
-    // Frame of the anisotropy: the texture tangent in the plane of the final shading
-    // normal, built by the shared surface module exactly as the GI pass and Hyperion
-    // build it for the same surface (Harmonia/shaders/surface.slang). It used to come
-    // from the vertex tangent, which OBJ and box meshes do not carry, and then from the
-    // normal alone: an anisotropic highlight of the analytic lights ignored the texture
-    // coordinates and did not match the highlight the traced paths put on the surface.
-    // An authored geometry_tangent (world space) is the start of the frame instead, as in the
-    // shared surface module.
-    const bool authoredTangent = dot(mat.geometryTangent.xyz, mat.geometryTangent.xyz) > 0.0;
-    buildAnisotropyFrame(N, authoredTangent ? mat.geometryTangent.xyz : textureTangent, T, B);
-
-    // OpenPBR opacity, textured (map_geometry_opacity, slot [7]). Fold it into the material's
-    // presence weight so the rest of this shader — and the mask test right below —
-    // read one resolved α, exactly as the shared surface module does for the RT paths.
-    const uint opacityTex = mat.textureIndices2.w;
-    if (opacityTex != kNoTexture) {
-        mat.opacityFlagsPad.x *=
-            saturate(t_bindless[NonUniformResourceIndex(opacityTex)].SampleLevel(input.uv, 0.0).w);
-    }
-    // The rasterizer's share of `mix(S_ambient-medium, M_surface, α)`: with probability
+    // OpenPBR opacity: the shared populator folded the textured mask (map_geometry_opacity, slot
+    // [7], at its own coordinates) into the material's presence weight, as it does for the RT
+    // paths. The rasterizer's share of `mix(S_ambient-medium, M_surface, α)`: with probability
     // (1-α) this fragment's surface is simply not there, so it is discarded and the
     // background shows through. Drawing a *stochastic* sample of the coverage rather
     // than thresholding at a fixed cut-off keeps it the same estimator the path
@@ -724,9 +730,6 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
         }
     }
 
-    // Outgoing direction: surface to camera.
-    const float3 wo = normalize(lensRay.origin - input.worldPos);
-
     // Unified transparency: transparent fragments (presentationParams.y >= 0.5) are shaded by
     // the SAME path below as opaque fragments — direct analytic lighting + emission, with the
     // refraction/reflection/environment indirect supplied by the shared Harmonia path integrator
@@ -746,19 +749,17 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
     // exactly when the fragment is viewed from the triangle's winding-normal side — the
     // same side CommittedTriangleFrontFace() reports in the ray-query path (line 508).
     // The old vertex-normal gate darkened emitters whose normals disagree with winding.
+    // The emission maps are already folded into mat (applyOpenPbrTextureMaps).
     const float3 rawEmission = mat.emissionColorLum.xyz * mat.emissionColorLum.w;
     const float3 emission = isFrontFace ? rawEmission : 0..xxx;
 
-    float3 directLo = 0..xxx;
-    float3 indirectLo = 0..xxx;
+    float3 directLo = 0.0.xxx;
+    float3 indirectLo = 0.0.xxx;
 
     // Ray-traced shadows: offset the ray origin slightly along the shading normal to
     // avoid self-intersection. `bias` is a scene-scale epsilon (camera near plane).
     const float  shadowBias   = shadowParams.x;
     const float3 shadowOrigin = input.worldPos + N * shadowBias;
-    // True geometric (facet) normal from screen-space derivatives, for Chiang terminator
-    // handling (N above is the interpolated/smooth shading normal).
-    const float3 Ng = normalize(cross(ddx(input.worldPos), ddy(input.worldPos)));
 
     { // Direct lighting applies to the BSDF of emissive and non-emissive surfaces alike.
         // Tile-based direct lighting (Forward+).
@@ -776,13 +777,17 @@ FS_OUT main(FS_IN input, bool isFrontFace : SV_IsFrontFace) {
                 const uint i = tileLightIndices[tileId * kMaxLightsPerTile + j];
                 if (i >= lightCount) continue;
                 if (skipSynthesizedEmissiveLights && i >= lensParams.analyticLightCount) continue;
-                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace, meshN);
+                // evalBSDF evaluates the coat lobe in the coat frame (the coat normal and tangent
+                // maps), the base lobe in the base frame, as every traced path does.
+                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B,
+                                          f.coatN, f.coatT, f.coatB, shadowOrigin, shadowBias, f.backface, meshN);
             }
         } else {
             // Fallback: evaluate all lights (used when light culler hasn't run).
             for (uint i = 0; i < lightCount; ++i) {
                 if (skipSynthesizedEmissiveLights && i >= lensParams.analyticLightCount) continue;
-                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B, shadowOrigin, shadowBias, !isFrontFace, meshN);
+                directLo += shadeOneLight(lights[i], mat, input.worldPos, wo, N, Ng, T, B,
+                                          f.coatN, f.coatT, f.coatB, shadowOrigin, shadowBias, f.backface, meshN);
             }
         }
         // Indirect lighting (diffuse/specular/env bounce) is supplied entirely by the
