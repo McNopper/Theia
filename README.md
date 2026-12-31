@@ -597,7 +597,7 @@ with `RUN_SERIAL`.
 `ctest` registers `check_tidy.py` as `test_tidy`, the architecture check as `test_arch`, the
 documentation-reference check (`tools/check_docs_refs.py`, vendored like the others) as
 `test_docs_refs` and the dead-code check as `test_dead` (all with label `analysis`). `test_arch`
-and `test_docs_refs` are registered in every checkout and run as a step of the CI lint job;
+and `test_docs_refs` and the Mermaid check (`tools/mermaid/check_mermaid.mjs`, `test_mermaid`) are registered in every checkout with Node and the Mermaid install, and the CI lint job runs them;
 `test_dead` is registered where the sibling checkouts exist next to the repository. Sanitizers are
 available for Clang and GCC configures with `-DTHEIA_SANITIZER=address`, `undefined` or `thread`.
 The tools are described in [tools/README.md](tools/README.md).
@@ -618,7 +618,7 @@ manual dispatch:
      OSV `vcpkg` ecosystem, fail-closed.
   5. The architecture gate (`python tools/check_arch.py --repo . --doc ARCHITECTURE.md`) and the
      documentation gate (`python tools/check_docs_refs.py . --strict`), the same commands as
-     `test_arch` and `test_docs_refs` ([Static analysis and checks](#static-analysis-and-checks)).
+     `test_arch`, `test_docs_refs` and `test_mermaid` ([Static analysis and checks](#static-analysis-and-checks)).
   6. The Mermaid gate: `npm ci` and `node check_mermaid.mjs ../..` in `tools/mermaid`; every
      Mermaid block of the tracked Markdown must parse and render with the pinned Mermaid 13.
   7. actionlint over the workflow and yamllint (`-d relaxed`) over the workflow directory.

@@ -573,6 +573,18 @@ if(PROJECT_IS_TOP_LEVEL)
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_docs_refs.py
                          "${CMAKE_SOURCE_DIR}" --strict)
         set_tests_properties(test_docs_refs PROPERTIES SKIP_RETURN_CODE 77 LABELS analysis RUN_SERIAL TRUE)
+        # The diagram gate: tools/mermaid parses and renders every Mermaid block of the
+        # tracked Markdown with the pinned Mermaid 13 (the CI lint job runs `npm ci` and
+        # the check; locally install once with `npm ci` in tools/mermaid). Registered
+        # where Node and that install exist.
+        find_program(NODE_EXECUTABLE NAMES node)
+        find_package(Git QUIET)
+        if(NODE_EXECUTABLE AND Git_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/tools/mermaid/node_modules/mermaid/package.json")
+            add_test(NAME test_mermaid
+                     COMMAND ${NODE_EXECUTABLE} "${CMAKE_SOURCE_DIR}/tools/mermaid/check_mermaid.mjs" "${CMAKE_SOURCE_DIR}")
+            set_tests_properties(test_mermaid PROPERTIES LABELS analysis RUN_SERIAL TRUE
+                                 ENVIRONMENT "GIT=${GIT_EXECUTABLE}")
+        endif()
         # The dead-code gate runs the vendored snapshot in family mode: a
         # header that only another repository includes is not dead, so the
         # gate needs the sibling checkouts next to this repository. A

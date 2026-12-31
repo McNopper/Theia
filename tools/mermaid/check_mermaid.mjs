@@ -7,7 +7,7 @@
 // parse or render. --svg additionally writes the rendered SVG of every block to a directory, for a
 // local visual check in a browser. Exit codes: 0 clean, 1 a block failed, 2 usage or an unclosed fence.
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, basename } from "node:path";
+import { join, basename, isAbsolute, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 
@@ -20,7 +20,7 @@ if (!rootArg) {
   console.error("usage: node check_mermaid.mjs <repo-root> [--only=<substring>] [--svg=<dir>]");
   process.exit(2);
 }
-const root = join(process.cwd(), rootArg);
+const root = isAbsolute(rootArg) ? resolve(rootArg) : resolve(join(process.cwd(), rootArg));
 const only = (flags.find((f) => f.startsWith("--only=")) || "").slice(7);
 const svgDir = (flags.find((f) => f.startsWith("--svg=")) || "").slice(6);
 
@@ -35,7 +35,8 @@ for (const k of ["window", "document", "navigator", "DOMParser", "Element", "HTM
 mermaid.registerLayoutLoaders(gridLayouts);
 mermaid.initialize({ startOnLoad: false, securityLevel: "loose" });
 
-const files = execFileSync("git", ["ls-files", "*.md"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
+// The git executable: `git` from PATH, or the one CMake found (GIT environment variable).
+const files = execFileSync(process.env.GIT || "git", ["ls-files", "*.md"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
 const blocks = [];
 let unclosed = false;
 for (const f of files) {
