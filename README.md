@@ -360,6 +360,40 @@ temporal merge and spatial reservoir reuse and is experimental. The work runs in
 on the graphics queue; the host drains the batches and waits for completion before it accumulates,
 and never accumulates an unfinished estimate.
 
+### Light-path AOV
+
+With `--aov` (`GiPass::Config::aov`) the light-path AOV of the family
+([Harmonia: Light-Path AOV Decomposition](https://github.com/McNopper/Harmonia/blob/main/LIGHT_PATH_AOV_DESIGN.md))
+is written as a second dispatch of the GI pass: `aovMain` (`shaders/gi_aov.comp.slang`) rebuilds
+the primary surface of each pixel (skipping background and matte pixels) and runs its own
+deterministic per-vertex loop (RNG stream `0xA0`) calling `integrateSurface` at each surface
+vertex with `state.aovEnabled = 1` and analytic-light NEE enabled for `depth != 0` (primary
+analytic direct light belongs to the raster forward pass). Continuation misses follow Hyperion's
+miss rule using the loop's local `depth` counter (the number of surfaces spawned through,
+pass-throughs excluded): `depth == 0` (the camera ray itself, after opacity pass-throughs) goes to
+`environment`, otherwise the hit is a light-source hit routed through `aovAccumLightHitW`
+(`depth <= 1` → direct else indirect). Both renderers split with the per-channel `float3`
+diffuse/glossy pass weights from `evalBSDFPassWeights` (`wT = 1 - wD - wG` in
+`Harmonia/shaders/aov_types.slang`) so the eight `AovBuckets` partition `Combined`, and route
+light-source hits by Cycles' rule (`direct` while no surface intervenes).
+
+**Scope.** The eight buckets decompose **`aovMain`'s `state.radiance`**, the AOV walk's own
+shared-estimator path trace — not `main`'s `(sumIndirect + sumEnvNee)`, not the production
+ReSTIR-PT estimate, and not the raster forward base (primary emission + raster direct), the
+ReSTIR DI/PT reservoir terms, buckets on reservoir/replay candidates, or any primary term
+outside `integrateSurface`. Because `aovMain` runs this walk itself, its buckets do **not** depend
+on the ReSTIR mode flags (`--no-restir-pt` is not needed to populate them).
+
+**Conservation and output.** Conservation is checked per pixel per frame as
+`|sum(buckets) - state.radiance| <= 1e-3 * max(|state.radiance|, 1)` per channel, with a flag
+(`0` ok, `1` violated) accumulated into bucket 0's spare `.w` across frames. A capture writes the
+accumulated buckets, divided by the frame count, in the same 27-channel `<stem>_aov.exr` layout
+as Hyperion (`Combined` plus the eight buckets) through Harmonia's `saveExrAov`. The AOV kernel's
+first pipeline JIT can take minutes on the development machine's NVIDIA driver (the pipeline-JIT
+sensitivity in [PLAN.md](PLAN.md#known-limitations)); the production kernel's JIT stays fast. The
+tests are listed in [Module tests](#module-tests); how the dispatch is built is in
+[ARCHITECTURE.md, The frame in Theia](ARCHITECTURE.md#the-frame-in-theia).
+
 ### Denoiser, TAA and accumulation
 
 - Motion vectors (`MotionVectorPass`, `shaders/motion_vector.comp.slang`) reproject each pixel into
@@ -417,10 +451,11 @@ the material is evaluated on the rasterized primary:
   `map_base_metalness` overriding the ORM channels. Those three maps and the coat vector inputs are
   applied on the ray-traced paths (Theia GI and Hyperion) by the shared `Harmonia/shaders/surface.slang`
   (`PLAN.md`, known limitations).
-- Textures are bindless: one combined image–sampler array with up to 256 entries
+- Textures are bindless: one combined image–sampler array with up to 2048 entries
   (`kMaxBindlessTextures` in `src/theia/renderer/RendererConstants.hpp`), bound to the forward pass
   as descriptor set 3 and to the GI pass at binding 13, and indexed with
-  `NonUniformResourceIndex`.
+  `NonUniformResourceIndex`. A scene with more textures than the capacity logs an error that
+  names both counts (which fails the validation gate) and binds only the first 2048.
 
 ### Color pipeline
 
@@ -438,7 +473,7 @@ and a PNG produced by the same tone mapping stage the window uses.
 
 | Path | Content |
 |------|---------|
-| `src/demo/` | The application: `Application.cpp` (frame recording, camera, resize), `ApplicationInput.cpp` (input handling), `ApplicationCompute.cpp` (GI dispatch, async-compute path, camera placement, `buildGiFrameParams`), `main.cpp` (argument parsing), `ViewAccumulation.hpp`, `EnvImportanceResources.hpp` |
+| `src/demo/` | The application: `Application.cpp` (frame recording, camera, resize), `ApplicationInput.cpp` (input handling), `ApplicationCompute.cpp` (GI dispatch, async-compute path, camera placement, `buildGiFrameParams`), `ApplicationDiagnostics.cpp` (the per-stage fault isolation of `THEIA_FAULT_STAGE_ISOLATION`), `FaultDiagnostics.hpp` and `FaultDiagnostics.cpp` (the opt-in instrumentation behind it: submissions observed with finite waits, 64-bit timestamp intervals), `RestirDiCli.hpp` (the `--no-restir-di` and `--no-restir-di-temporal` options), `main.cpp` (argument parsing), `ViewAccumulation.hpp`, `EnvImportanceResources.hpp` |
 | `src/theia/scene/` | `Scene`: meshlet build, GPU buffers, BLAS and TLAS build and update |
 | `src/theia/camera/` | `CameraController.hpp` (first-person camera), `CameraJitter.hpp` (Halton jitter) |
 | `src/theia/depth/` | `HiZPass`: the depth pyramid |
@@ -498,17 +533,27 @@ definition, never from the working directory.
 ```powershell
 cd build
 ctest --output-on-failure      # module suite and analysis tests (runs the 15 long tests too!)
-ctest -E "FrameFixture" --output-on-failure   # non-long selection (106 of 121 on v1.3.0-pre-alpha)
+ctest -E "FrameFixture" --output-on-failure   # non-long selection (107 or 108 entries; see below)
 ctest -R "FrameFixture" --output-on-failure   # on demand only: the 15 long SMS/GI tests
 ctest -LE analysis              # module suite only (excludes label analysis)
 ```
 
-The long SMS/GI `FrameFixture` class (15 tests on v1.3.0-pre-alpha) is **on demand only** and
-**never a release gate**: never run for releases or default verification, only when investigating
-a bug or on explicit owner request, with validation layers on to completion. On v1.3.0-pre-alpha
-there are **121 registered tests = 106 non-`FrameFixture` + 15 `FrameFixture`**; the non-long
-selection `ctest -E "FrameFixture"` passed **106/106** (0 failed, 0 skipped; including `test_tidy`,
-`test_arch` and the 5 AOV contract tests). OpenPBR BSDF conformance runs on GPU in Harmonia's
+The long SMS/GI `FrameFixture` class (15 tests) is **on demand only** and **never a release
+gate**: never run for releases or default verification, only when investigating a bug or on
+explicit owner request, with validation layers on to completion.
+
+What `ctest` registers depends on the checkout, so the counts are given with their rule (counted
+on 2026-12-31 from the newest `build/tests/theia_module_tests_*_tests.cmake` and the `add_test`
+lines of `CMakeLists.txt`). The module binary registers **119 gtest entries = 104
+non-`FrameFixture` + 15 `FrameFixture`**; the 5 AOV contract tests of
+`tests/module/test_light_path_aov.cpp` are among the 104, and the sixth AOV test,
+`SmsAovFrameFixture.*`, is one of the 15 long ones. `CMakeLists.txt` adds the check entries with
+the label `analysis`: `test_tidy`, `test_arch` and `test_docs_refs` in every checkout (their
+engines are vendored in `tools/`), and `test_dead` only where the sibling repositories exist next
+to this one. The non-long selection `ctest -E "FrameFixture"` is therefore **107 entries without
+`test_dead` and 108 with it**, out of 122 or 123 registered; `ctest -N` lists a build exactly.
+The v1.3.0-pre-alpha release run passed the non-long selection with 0 failed and 0 skipped
+([RELEASE_NOTES.md](RELEASE_NOTES.md)). OpenPBR BSDF conformance runs on GPU in Harmonia's
 real-shader suites.
 
 The module suite is one GoogleTest binary, `theia_module_tests` (`tests/module/`). It creates a
@@ -520,7 +565,18 @@ hidden window and one Vulkan device with validation enabled, and covers:
 - CPU contracts: RNG streams, Halton camera jitter, environment sampling, BSDF sampling, the
   accumulation-reset decision, the `--frames-per-flip` flag and the pass-timing toggle;
 - manifold-sampling fixtures: the scene adapter, the shift, the resampling weights and whole GI
-  frames compared with independent reference integrals.
+  frames compared with independent reference integrals;
+- the light-path AOV source contracts (`tests/module/test_light_path_aov.cpp`, in every non-long
+  run): `AovBuckets` has the eight `float3` fields in the documented order;
+  `shaders/gi_aov.comp.slang` writes all eight into `t_aovBuckets[aovBase + 0u..7u]` with no ninth
+  write; bucket 0's `.w` carries the conservation flag against `state.radiance` while buckets 1–7
+  write `.w = 0.0`; the file declares no `[[vk::push_constant]]` of its own (it shares
+  `shaders/gi.comp.slang`'s block); and its walk sets `state.aovEnabled`, initializes
+  `state.aov = aovEmpty()` and `state.radiance = 0.0`, and never assigns `state.radiance` after
+  initialization;
+- the light-path AOV on the GPU (one of the on-demand `FrameFixture` tests):
+  `SmsAovFrameFixture.BucketsConserveTheWalkAndCarryItsEnergy` runs frames and asserts that the
+  conservation flag is zero on every pixel and that the buckets are populated.
 
 Tests that need the device skip when no Vulkan context can be created. Every test is registered
 with `RUN_SERIAL`.
@@ -548,9 +604,21 @@ The tools are described in [tools/README.md](tools/README.md).
 `.github/workflows/build.yml` runs on pushes to `main`, on pull requests targeting `main` and on
 manual dispatch:
 
-- A blocking lint job: clang-format pinned to 22.1.3, cppcheck over `src/` (no `error` finding
-  allowed), ruff, bandit, actionlint and yamllint. A different clang-format version reformats
-  differently and fails, so run the same commands locally before pushing.
+- A blocking lint job on `ubuntu-latest`, in this order:
+  1. clang-format 22.1.3 in check mode over `src/` and `tests/`; a different version reformats
+     differently and fails, so run the same version locally.
+  2. cppcheck over `src/` (`--enable=warning,portability --inline-suppr`); one `error` finding
+     fails the job.
+  3. ruff and bandit over `tools/`.
+  4. The dependency advisory check: `Harmonia/tools/check_vcpkg_advisories.py vcpkg.json`, after
+     a checkout of Harmonia for this step. It resolves the pinned vcpkg closure and queries the
+     OSV `vcpkg` ecosystem, fail-closed.
+  5. The architecture gate (`python tools/check_arch.py --repo . --doc ARCHITECTURE.md`) and the
+     documentation gate (`python tools/check_docs_refs.py . --strict`), the same commands as
+     `test_arch` and `test_docs_refs` ([Static analysis and checks](#static-analysis-and-checks)).
+  6. The Mermaid gate: `npm ci` and `node check_mermaid.mjs ../..` in `tools/mermaid`; every
+     Mermaid block of the tracked Markdown must parse and render with the pinned Mermaid 13.
+  7. actionlint over the workflow and yamllint (`-d relaxed`) over the workflow directory.
 - Build jobs for Windows (clang-cl) and `ubuntu-26.04` (g++). They build only, because the tests
   need a GPU. They check out the sibling repositories at their `main` heads through
   `FETCHCONTENT_SOURCE_DIR_*` (for the development branches dev/gi-sms-restir and
@@ -585,16 +653,11 @@ of **60 runs** (15 manifest scenes × 2 renderers × plain and `--glare`), check
 validation messages and app-level `][WARNING`/`][ERROR` tags; it was **60/60 clean** on
 v1.3.0-pre-alpha with validation layers on.
 
-For the light-path AOV (`--aov`, see [Shared flags](#shared-flags-theia-relies-on)), Theia's
-`aovMain` entry runs its own deterministic shared-estimator per-vertex walk (stream `0xA0`) and
-checks that its 8 buckets sum to that walk's radiance (flag in bucket 0's `.w`), writing the same
-27-channel `<stem>_aov.exr` layout as Hyperion. Both renderers split with per-channel `float3`
-diffuse/glossy pass weights from `evalBSDFPassWeights` (`wT = 1 - wD - wG` in
-`Harmonia/shaders/aov_types.slang`) so the eight `AovBuckets` partition `Combined`, and route
-light-source hits by Cycles' rule (`direct` while no surface intervenes). Theia's v1 scope is
-that AOV walk — not the raster forward base or the production ReSTIR reservoir terms. Cycles
-comparisons need **Blender 5.4 Alpha or newer**; `hyp4` has not been run after the v1.2.3 bump/terminator and per-channel AOV changes, so
-pre-v1.2.3 Cycles numbers are historical only (`PLAN.md`).
+For the light-path AOV (`--aov`, see [Light-path AOV](#light-path-aov)), Cycles comparisons need
+**Blender 5.4 Alpha or newer**; `hyp4` has not been run after the v1.2.3 bump/terminator and
+per-channel AOV changes, so pre-v1.2.3 Cycles numbers are historical only (`PLAN.md`). The shared
+decomposition, the Theia-AOV-against-Hyperion-AOV check and the Cycles comparison procedure are in
+[Harmonia's AOV design](https://github.com/McNopper/Harmonia/blob/main/LIGHT_PATH_AOV_DESIGN.md).
 
 ### Screenshots
 
@@ -666,7 +729,7 @@ The ones that matter for Theia:
 | `--no-postfx` | off | Denoiser, lens glare and TAA off in the window, and the glare in a capture |
 | `--glare <f>`, `--glare-threshold <f>` | `0`, `1.0` | Lens glare, a presentation stage of Harmonia ([Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#lens-glare)). It is in the PNG of a capture and never in its EXR |
 | `--validation` / `--no-validation` | on | Vulkan validation layers (`VK_LAYER_KHRONOS_validation`). On by default; `--no-validation` is an interactive-only opt-out, never used in tests, captures or gates. A VUID is a defect to fix |
-| `--aov` | off | Opt-in light-path AOV second dispatch (`shaders/gi_aov.comp.slang` `aovMain`): writes `<stem>_aov.exr` on an EXR capture (`Combined` + 8 buckets). Decomposes the AOV walk's own shared-estimator path trace, not the production ReSTIR terms or raster base ([Harmonia AOV design](https://github.com/McNopper/Harmonia/blob/main/LIGHT_PATH_AOV_DESIGN.md)) |
+| `--aov` | off | Opt-in light-path AOV second dispatch (`shaders/gi_aov.comp.slang` `aovMain`): writes `<stem>_aov.exr` on an EXR capture (`Combined` + 8 buckets). Decomposes the AOV walk's own shared-estimator path trace, not the production ReSTIR terms or raster base ([Light-path AOV](#light-path-aov); [Harmonia AOV design](https://github.com/McNopper/Harmonia/blob/main/LIGHT_PATH_AOV_DESIGN.md)) |
 | `--indirect-ambient <f>` | `0.0` | Accepted by the shared parser and forwarded to the forward pass's push constants; no Theia shader reads it, so it does not change the image |
 | `--deterministic-replay`, `--rng-debug` | off | Accepted by the shared parser; no Theia shader reads the flags they set |
 

@@ -44,6 +44,8 @@ accumulation, denoiser, tone mapping and presentation.
 | `src/demo/Application.cpp` | Frame recording, the camera, resize |
 | `src/demo/ApplicationInput.cpp` | Input handling: the keys, the mouse look, the EV100 keys |
 | `src/demo/ApplicationCompute.cpp` | GI dispatch (`buildGiFrameParams`), the async-compute path, camera placement |
+| `src/demo/ApplicationDiagnostics.cpp`, `src/demo/FaultDiagnostics.hpp`, `src/demo/FaultDiagnostics.cpp` | The opt-in fault-stage isolation of `THEIA_FAULT_STAGE_ISOLATION=1`: per-stage submissions with finite waits and timestamp intervals |
+| `src/demo/RestirDiCli.hpp` | The `--no-restir-di` and `--no-restir-di-temporal` options |
 | `src/demo/main.cpp` | Flags specific to Theia; shared flags come from Harmonia's `CliParser` |
 | `src/theia/renderer/`, `src/theia/pipelines/` | `ForwardRenderer`, the rasterizer (one class, two source files) |
 | `src/theia/cull/`, `src/theia/depth/` | Instance frustum cull, draw issue, Forward+ light lists, Hi-Z pyramid |
@@ -178,10 +180,13 @@ cmake --build build
 ctest --test-dir build -E "FrameFixture" --output-on-failure
 ```
 
-- **Owner test policy (2026-12-19).** The 15 long `FrameFixture` tests are **on demand only**
-  (bug investigation or owner request) and **never a release gate**. On v1.3.0-pre-alpha (121
-  registered) `ctest -E "FrameFixture"` passes **106/106** with validation on. Unfiltered `ctest`
-  and `verify-full` run the slow `FrameFixture` tests too ([Module tests](README.md#module-tests)).
+- **Owner test policy (2026-12-19).** The long `FrameFixture` tests are **on demand only**
+  (bug investigation or owner request) and **never a release gate**. `ctest -E "FrameFixture"`
+  is the non-long selection; what a build registers depends on the checkout, because the check
+  entries (`test_tidy`, `test_arch`, `test_docs_refs`, and `test_dead` where the sibling checkouts
+  exist) sit next to the gtest entries. The counts live in one place:
+  [Module tests](README.md#module-tests). Unfiltered `ctest` and `verify-full` run the slow
+  `FrameFixture` tests too.
 - **Validation stays on.** `VK_LAYER_KHRONOS_validation` is on by default; `--no-validation` is
   interactive-only, never for tests/captures/gates; a VUID is a defect.
 - Tests are serialized (`RUN_SERIAL`) and GPU jobs saturate the GPU: **one job and one
@@ -191,8 +196,12 @@ ctest --test-dir build -E "FrameFixture" --output-on-failure
   `check_arch` markers are regenerated with `--diagram`. `CMakeLists.txt` mirrors the module graph
   as target links, so using a symbol across an undeclared edge also fails to link. See
   [ARCHITECTURE.md](ARCHITECTURE.md).
-- CI (`.github/workflows/build.yml`) builds on Windows and Linux and runs the lint job; it never
-  runs the tests. Build warning-clean and run the lint commands locally before pushing.
+- CI (`.github/workflows/build.yml`) builds on Windows and Linux and runs the lint job: the
+  formatting, cppcheck, ruff, bandit and workflow lints, the vcpkg advisory check, the
+  architecture and documentation gates (the same commands as `test_arch` and `test_docs_refs`)
+  and the Mermaid check. It never runs the GPU module suite. Build warning-clean and run the lint
+  commands locally before pushing
+  ([Lint and continuous integration](README.md#lint-and-continuous-integration)).
 - Details, the Linux recipe and the analysis lanes are in
   [Building](README.md#building) and [Testing](README.md#testing).
 

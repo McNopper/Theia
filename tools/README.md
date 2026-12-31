@@ -8,6 +8,7 @@ renders.
 | Script | Group | Needs | Question it answers |
 |--------|-------|-------|---------------------|
 | `check_arch.py` | analysis check | Python | Does the include graph of `src/` follow `ARCHITECTURE.md`? |
+| `check_docs_refs.py` | analysis check | Python | Does every relative link and backticked repository path in the tracked Markdown resolve? |
 | `check_dead.py` | analysis check | a build directory | Is there dead code? |
 | `check_tidy.py` | static analysis | a configured build | Does clang-tidy report correctness findings? |
 | `coverage.py` | coverage | Clang | Which lines of `src/` do the tests cover? |
@@ -155,8 +156,11 @@ the GPU and nothing else should run on it meanwhile.
 
 The four qualification scripts share a setup:
 
-- The family is expected under `C:\Development\GitHub`, with `Theia/build/theia.exe`,
+- The family checkouts lie next to each other, with `Theia/build/theia.exe`,
   `Hyperion/build/hyperion.exe` and `Harmonia/tools/compare_renders.py` built and present.
+  `qualify_sms.py` derives that directory from its own location (the parent of the Theia
+  checkout, `TOOLS.parent.parent`); `qualify_gap_c.py`, `qualify_k4.py` and
+  `exercise_bias_mode.py` hard-code `C:\Development\GitHub`.
 - The fixtures are expected under `Theia/build/sms-qualification/scenes/`: `qualify_sms.py` stages
   them there itself from `Harmonia/tests/assets/sms`; the other three read
   `build/sms-qualification/scenes/HYBRID/hybrid_k3.scene.toml` and
