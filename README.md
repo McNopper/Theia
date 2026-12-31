@@ -9,18 +9,18 @@ GPU-driven accumulation path-traced renderer for OpenPBR materials.
 Theia is a Vulkan 1.4 renderer that draws each frame with a mesh-shader rasterizer and hardware ray
 tracing, and converges to the image of [Hyperion](https://github.com/McNopper/Hyperion), the family's
 offline path tracer, by accumulating jittered frames. Both renderers evaluate the OpenPBR Surface
-v1.1.2 material model with the same BSDF and the same path integrator, so they compute the same light
+1.1.2 material model with the same BSDF and the same path integrator, so they compute the same light
 transport and differ only in how they sample it.
 
 - [Screenshots](#screenshots)
 - [The repository family](#the-repository-family)
 - [How it works](#how-it-works)
+- [Repository layout](#repository-layout)
+- [Building](#building)
+- [Testing](#testing)
 - [Running](#running)
 - [Scenes](#scenes)
-- [Building](#building)
-- [Testing and verification](#testing-and-verification)
 - [Conventions](#conventions)
-- [Repository layout](#repository-layout)
 - [Known limitations](#known-limitations)
 - [Where to read more](#where-to-read-more)
 - [Dependencies](#dependencies)
@@ -103,9 +103,10 @@ Archive (ORCA), licensed under CC BY 4.0.
 
 ## The repository family
 
-Theia is the real-time renderer in a family of five repositories: slang-math (the math library),
-Aether (the file formats), Harmonia (the shared Vulkan library), Hyperion (the offline path tracer
-Theia converges to) and Theia. Each repository depends only on the ones below it in the chain
+Theia is the real-time renderer in a family of five repositories: slang-math (the header-only math
+library), Aether (the file-format library), Harmonia (the shared Vulkan library), Hyperion (the
+offline path tracer and the reference renderer Theia converges to) and Theia. Each repository
+depends only on the ones below it in the chain
 slang-math → Aether → Harmonia → Theia and Hyperion; the two renderers never depend on each
 other. The whole engine — its system architecture, software architecture and the host contract a
 renderer plugs into — is described once, top-down with static and dynamic views, in
@@ -191,7 +192,7 @@ Each frame, one task-shader workgroup per visible instance emits one mesh workgr
 
 | Attachment | Format | Content |
 |---|---|---|
-| HDR colour | RGBA32F | direct light and emission from the forward pass; the GI pass adds its terms. The alpha channel ends up holding the reservoir sample count that the denoiser reads |
+| HDR color | RGBA32F | direct light and emission from the forward pass; the GI pass adds its terms. The alpha channel ends up holding the reservoir sample count that the denoiser reads |
 | G-buffer | RGBA16F | view-space normal (xyz) and roughness (w) |
 | GI buffer | RGBA32F | world-space position (xyz) and the instance index (w); 0 means background |
 | Depth | D32 | depth |
@@ -281,7 +282,7 @@ other scene bindings are written once per slot. Per pixel the pass computes:
   keeps one candidate per pixel in a weighted reservoir and reuses candidates instead of drawing all
   of them anew: 8 initial candidates from the emissive power CDF or the environment CDF, temporal
   reuse from the previous frame's reservoir at the reprojected pixel (its sample count is capped at
-  20), and, with ReSTIR PT on, spatial reuse from 5 random neighbours within 32 pixels that pass a
+  20), and, with ReSTIR PT on, spatial reuse from 5 random neighbors within 32 pixels that pass a
   position test (1 % of the view distance) and a normal test (dot ≥ 0.98) and are not duplicates.
   The temporal merge applies no surface test: it merges the previous reservoir whenever its sample
   lies above the current surface's horizon, so a pixel whose surface changed since the previous
@@ -291,11 +292,11 @@ other scene bindings are written once per slot. Per pixel the pass computes:
   shared estimator, combined with BSDF sampling by multiple importance sampling. The environment is
   importance-sampled through its marginal and conditional CDF; the sky background is sampled raw.
 - Indirect light from a multi-bounce path reservoir (ReSTIR PT). The reservoir sample of a pixel is
-  the random-number seed of one full light path. Per pixel, 3 neighbours are resampled with it.
-  Each neighbour path is either replayed at this pixel (the same random numbers, walked again from
+  the random-number seed of one full light path. Per pixel, 3 neighbors are resampled with it.
+  Each neighbor path is either replayed at this pixel (the same random numbers, walked again from
   this surface) or reconnected: the recorded prefix is replayed and the last segment is attached to
-  the new surface with a Jacobian that keeps the estimate unbiased. Neighbours are chosen by a
-  compatibility score (distance and normal similarity, compatibility-guided neighbour selection)
+  the new surface with a Jacobian that keeps the estimate unbiased. Neighbors are chosen by a
+  compatibility score (distance and normal similarity, compatibility-guided neighbor selection)
   from 8 candidates on a disk of radius 32 pixels, and filtered by the same position, normal and
   duplicate tests. The reconnection vertex is the first pair of consecutive path vertices whose
   sampled lobes are both rough (roughness ≥ 0.2) and that lie at least 0.1 scene units apart, up to
@@ -303,7 +304,7 @@ other scene bindings are written once per slot. Per pixel the pass computes:
   reuse only and no temporal merge (see [Conventions](#conventions)).
 
 The pass runs as three kernels sharing one pipeline layout. `main` draws the candidates, tests the
-neighbours and attempts the shifts. Replay walks are appended to a GPU-compacted stream and executed
+neighbors and attempts the shifts. Replay walks are appended to a GPU-compacted stream and executed
 uniformly by `replayMain`, which is dispatched indirectly with the GPU-written count. `combineMain`
 merges the candidates in their original order and adds the indirect term.
 
@@ -365,12 +366,12 @@ and never accumulates an unfinished estimate.
   the previous frame's view-projection. Background pixels reproject as infinitely distant points,
   and instance motion is undone with the previous instance transforms.
 - TAA (`TaaPass`, `shaders/taa.comp.slang`) runs only in the interactive window and only in frames
-  in which the view changed. It reprojects the history, clamps it to the 3×3 neighbourhood in
+  in which the view changed. It reprojects the history, clamps it to the 3×3 neighborhood in
   YCoCg space and blends 90 % history with 10 % of the current frame. A stationary camera is
-  stabilised by accumulation instead.
+  stabilized by accumulation instead.
 - The shared A-SVGF denoiser is an à-trous wavelet filter guided by the normal and depth buffers,
   the motion vectors and a gradient/variance buffer. Theia raises its default strength from 0.45 to
-  0.55 while ReSTIR PT is on, because the spatial reuse correlates neighbouring pixels; an explicit
+  0.55 while ReSTIR PT is on, because the spatial reuse correlates neighboring pixels; an explicit
   `--denoiser-strength` is kept. The GI pass writes the reservoirs' effective sample count into the
   HDR alpha channel, and the denoiser weights its temporal blend with it.
 - Accumulation is Harmonia's shared stage.
@@ -398,7 +399,7 @@ their primary direct contribution.
 
 ### Material model
 
-Theia uses OpenPBR Surface v1.1.2 (Academy Software Foundation) through the shared BSDF
+Theia uses OpenPBR Surface 1.1.2 (Academy Software Foundation) through the shared BSDF
 (`evalBSDF`/`pdfBSDF`/`sampleBSDF` in `Harmonia/shaders/bsdf.slang`, primitives in
 `Harmonia/shaders/bsdf_shared.slang`). The layer stack (base, specular, coat, fuzz, emission,
 thin film, transmission, subsurface) and the volumetric subsurface and transmission walk are described in
@@ -421,15 +422,200 @@ the material is evaluated on the rasterized primary:
   as descriptor set 3 and to the GI pass at binding 13, and indexed with
   `NonUniformResourceIndex`.
 
-### Colour pipeline
+### Color pipeline
 
-Scenes are rendered scene-referred in the working colour space the scene selects
+Scenes are rendered scene-referred in the working color space the scene selects
 (`working_color_space`, linear Rec.2020 or linear Rec.709). Exposure follows EV100 (`ev100`), the
 environment map is scaled by `environment_unit_nits`. Its `environment_rotation` quaternion (xyzw)
 rotates map-local directions into world space: sky/radiance/PDF lookups use the inverse and CDF
 samples use the forward rotation. Tone mapping (AgX, ACES, Reinhard, Hable) and display output (SDR, HDR10, scRGB) are shared Harmonia stages; see
-[Harmonia's README](../Harmonia/README.md#scope). A capture writes the scene-referred, untonemapped
-EXR and a PNG produced by the same tone-mapping stage the window uses.
+[Harmonia's README](../Harmonia/README.md#scope). A capture writes the scene-referred EXR, which is not tone-mapped,
+and a PNG produced by the same tone mapping stage the window uses.
+
+---
+
+## Repository layout
+
+| Path | Content |
+|------|---------|
+| `src/demo/` | The application: `Application.cpp` (frame recording, camera, resize), `ApplicationInput.cpp` (input handling), `ApplicationCompute.cpp` (GI dispatch, async-compute path, camera placement, `buildGiFrameParams`), `main.cpp` (argument parsing), `ViewAccumulation.hpp`, `EnvImportanceResources.hpp` |
+| `src/theia/scene/` | `Scene`: meshlet build, GPU buffers, BLAS and TLAS build and update |
+| `src/theia/camera/` | `CameraController.hpp` (first-person camera), `CameraJitter.hpp` (Halton jitter) |
+| `src/theia/depth/` | `HiZPass`: the depth pyramid |
+| `src/theia/cull/` | `GpuCullPass` (frustum cull), `GpuDrivenState` (draw issue, meshlet visibility), `LightCuller` (Forward+) |
+| `src/theia/renderer/`, `src/theia/pipelines/` | `ForwardRenderer` (the rasterizer) and `PassTimer` |
+| `src/theia/gi/` | `GiPass`: the GI compute stage and its manifold-sampling wiring |
+| `src/theia/postfx/` | `MotionVectorPass`, `TaaPass` |
+| `shaders/` | The entry shaders and shader modules; compiled to `build/shaders/` |
+| `tests/module/`, `tests/shaders/` | The module suite and its test shaders |
+| `tools/` | Analysis and qualification scripts, see [tools/README.md](tools/README.md) |
+| `screenshots/` | The gallery |
+| `CMakeLists.txt` | Build graph, dependency pins, `THEIA_ENTRY_SHADERS` |
+
+The module boundaries and the allowed dependencies are defined in
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## Building
+
+Requirements: the Vulkan SDK 1.4 (`VULKAN_SDK` must be set; it provides SDL3, slangc, volk and the
+VMA header), CMake 3.28+, Ninja, vcpkg (tomlplusplus, OpenImageIO, meshoptimizer) and either clang-cl
+in a Visual Studio command prompt or g++ on Linux. The GPU needs Vulkan 1.4, hardware ray tracing
+and mesh shaders: `VK_EXT_mesh_shader` is required, `VK_EXT_device_generated_commands` is optional.
+The features and extensions the device needs are listed in
+[Harmonia's README](../Harmonia/README.md#device-layer).
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+      -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
+      -DCMAKE_TOOLCHAIN_FILE="<vcpkg-root>/scripts/buildsystems/vcpkg.cmake"
+cmake --build build
+```
+
+The same configure, build and test steps exist as presets: `cmake --preset win`,
+`cmake --build --preset win`, `ctest --preset win`.
+
+On Linux, configure with `-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++` and run the tests with
+`ctest --test-dir build`. The Linux SDK does not contain SDL3; the distribution package is linked
+into the SDK directory. The recipe is in
+[Harmonia's README](../Harmonia/README.md#linux). macOS is not supported.
+
+To develop against working copies of the sibling repositories instead of the pinned release tags,
+add `-DFETCHCONTENT_SOURCE_DIR_AETHER=<path>` and `-DFETCHCONTENT_SOURCE_DIR_HARMONIA=<path>` to the
+configure (CI also sets `FETCHCONTENT_SOURCE_DIR_SLANG_MATH`).
+
+Slang shaders in `shaders/` are compiled at build time into `build/shaders/` by Harmonia's
+`compile_slang_shaders` rule and loaded from that directory through the `THEIA_SHADER_DIR` compile
+definition, never from the working directory.
+
+---
+
+## Testing
+
+### Module tests
+
+```powershell
+cd build
+ctest --output-on-failure      # module suite and analysis tests (runs the 15 long tests too!)
+ctest -E "FrameFixture" --output-on-failure   # non-long selection (106 of 121 on v1.3.0-pre-alpha)
+ctest -R "FrameFixture" --output-on-failure   # on demand only: the 15 long SMS/GI tests
+ctest -LE analysis              # module suite only (excludes label analysis)
+```
+
+The long SMS/GI `FrameFixture` class (15 tests on v1.3.0-pre-alpha) is **on demand only** and
+**never a release gate**: never run for releases or default verification, only when investigating
+a bug or on explicit owner request, with validation layers on to completion. On v1.3.0-pre-alpha
+there are **121 registered tests = 106 non-`FrameFixture` + 15 `FrameFixture`**; the non-long
+selection `ctest -E "FrameFixture"` passed **106/106** (0 failed, 0 skipped; including `test_tidy`,
+`test_arch` and the 5 AOV contract tests). OpenPBR BSDF conformance runs on GPU in Harmonia's
+real-shader suites.
+
+The module suite is one GoogleTest binary, `theia_module_tests` (`tests/module/`). It creates a
+hidden window and one Vulkan device with validation enabled, and covers:
+
+- scene build (meshlets, spheres, emissive-light synthesis) and the GPU cull pass (the compact list
+  grows for a scene past its initial capacity and is never written past its end);
+- animation (TLAS refit, instance transform synchronization);
+- CPU contracts: RNG streams, Halton camera jitter, environment sampling, BSDF sampling, the
+  accumulation-reset decision, the `--frames-per-flip` flag and the pass-timing toggle;
+- manifold-sampling fixtures: the scene adapter, the shift, the resampling weights and whole GI
+  frames compared with independent reference integrals.
+
+Tests that need the device skip when no Vulkan context can be created. Every test is registered
+with `RUN_SERIAL`.
+
+### Static analysis and checks
+
+| Command | What it does | Exit codes |
+|---------|--------------|------------|
+| `python tools/check_arch.py` | Measures the include graph of `src/` against the contract in `ARCHITECTURE.md`: declared edges only, layer order, no cycles, no file of 1000 lines or more | 0 clean, 1 violations, 2 usage error, 77 skipped |
+| `python tools/check_dead.py --family ..` | Finds orphan headers, sources that are never compiled and FetchContent declarations that are never consumed; with `--family`, a header used by a sibling repository is not an orphan | 0 clean, 1 findings, 77 nothing scanned |
+| `python tools/check_tidy.py` | Runs clang-tidy over `build/compile_commands.json`; `clang-diagnostic-*`, `clang-analyzer-*` and `bugprone-*` findings fail, the rest are reported; the log is `build/clang_tidy.log` | 0 clean, 1 findings, 77 toolchain or database missing |
+| `cmake --build build --target verify-full` | Build, unfiltered `ctest` (includes on-demand `FrameFixture` tests!), `format-check`, `cppcheck` and `tidy`; use `ctest -E "FrameFixture"` plus the check targets for the non-long selection | non-zero on any failure |
+| `python tools/coverage.py` | Builds an instrumented tree configured with `-DTHEIA_COVERAGE=ON`, runs the tests and prints the coverage report for `src/` | 0 report, 1 failure, 77 LLVM tools missing, 2 usage |
+
+`ctest` registers `check_tidy.py` as `test_tidy`, the architecture check as `test_arch`, the
+documentation-reference check (`tools/check_docs_refs.py`, vendored like the others) as
+`test_docs_refs` and the dead-code check as `test_dead` (all with label `analysis`). `test_arch`
+and `test_docs_refs` are registered in every checkout and run as a step of the CI lint job;
+`test_dead` is registered where the sibling checkouts exist next to the repository. Sanitizers are
+available for Clang and GCC configures with `-DTHEIA_SANITIZER=address`, `undefined` or `thread`.
+The tools are described in [tools/README.md](tools/README.md).
+
+### Lint and continuous integration
+
+`.github/workflows/build.yml` runs on pushes to `main`, on pull requests targeting `main` and on
+manual dispatch:
+
+- A blocking lint job: clang-format pinned to 22.1.3, cppcheck over `src/` (no `error` finding
+  allowed), ruff, bandit, actionlint and yamllint. A different clang-format version reformats
+  differently and fails, so run the same commands locally before pushing.
+- Build jobs for Windows (clang-cl) and `ubuntu-26.04` (g++). They build only, because the tests
+  need a GPU. They check out the sibling repositories at their `main` heads through
+  `FETCHCONTENT_SOURCE_DIR_*` (for the development branches dev/gi-sms-restir and
+  wip/gi-sms-spatial-reuse, Harmonia at the branch of the same name), and fetch Aether without its
+  LFS assets. Every shader compiles at `-O2`, the GI kernel included: Slang 2026.23.1 compiles its
+  `main` entry in 4.6 GiB (Slang 2026.17 needed 23.8 GiB, which forced a -O0 CI kernel; the switch
+  is gone with the SDK 1.4.370.0 toolchain).
+
+A local Windows build does not prove a Linux build or a passing CI run; build and lint locally
+before pushing.
+
+### Parity against Hyperion
+
+Parity compares a Hyperion EXR (the reference) with a Theia EXR (the candidate). Both are linear EXRs before tone
+mapping, at the same resolution and in the same working color space, over the 15 scenes of
+`Harmonia/tools/validation_manifest.toml` at 320×240, with 256 samples per pixel from Hyperion and
+256 accumulated frames from Theia. The comparison passes only when all four thresholds hold: mean
+difference ≤ 120 (in 1/255 units), relative MSE ≤ 250, SSIM ≥ 0.6 and luminance-histogram
+correlation ≥ 0.8. The thresholds belong to this budget and are recalibrated when it changes. The
+method and the scripts (`Harmonia/tools/compare_renders.py`,
+`Harmonia/tools/render_and_validate.py`, `Harmonia/tools/check_vulkan_validation.py`) are described
+in [Harmonia's README](../Harmonia/README.md#parity-methodology) and
+[Harmonia's tools/README.md](../Harmonia/tools/README.md); the measured values behind the
+thresholds are in [Harmonia's PLAN.md](../Harmonia/PLAN.md#7-parity-methodology).
+
+A reference must be clean: render Hyperion at high sample counts (`hyperion --spp 256`). A
+low-sample reference is noisy and inflates the difference; see
+[Aether's AGENTS.md](../Aether/AGENTS.md#render-presets--sample-counts-the-low-spp-reference-trap).
+
+Hyperion's Vulkan validation script (`Harmonia/tools/check_vulkan_validation.py`) has a default gate
+of **60 runs** (15 manifest scenes × 2 renderers × plain and `--glare`), checking both Vulkan
+validation messages and app-level `][WARNING`/`][ERROR` tags; it was **60/60 clean** on
+v1.3.0-pre-alpha with validation layers on.
+
+For the light-path AOV (`--aov`, see [Shared flags](#shared-flags-theia-relies-on)), Theia's
+`aovMain` entry runs its own deterministic shared-estimator per-vertex walk (stream `0xA0`) and
+checks that its 8 buckets sum to that walk's radiance (flag in bucket 0's `.w`), writing the same
+27-channel `<stem>_aov.exr` layout as Hyperion. Both renderers split with per-channel `float3`
+diffuse/glossy pass weights from `evalBSDFPassWeights` (`wT = 1 - wD - wG` in
+`Harmonia/shaders/aov_types.slang`) so the eight `AovBuckets` partition `Combined`, and route
+light-source hits by Cycles' rule (`direct` while no surface intervenes). Theia's v1 scope is
+that AOV walk — not the raster forward base or the production ReSTIR reservoir terms. Cycles
+comparisons need **Blender 5.4 Alpha or newer**; `hyp4` has not been run after the v1.2.3 bump/terminator and per-channel AOV changes, so
+pre-v1.2.3 Cycles numbers are historical only (`PLAN.md`).
+
+### Screenshots
+
+`tools/generate_gallery.ps1` renders the 30 gallery scenes at 1280×720 with 256 frames into
+`screenshots/`; the 4 Playground views and 2 static light-off Bistro views are rendered from their
+converted scene TOMLs at the same budget with validation layers on (36 README PNGs in all).
+Hyperion's gallery of the same scenes uses 64 samples per pixel, because 256 is too slow for the
+whole set and fireflies are acceptable in a showcase image. A parity reference is a separate
+artifact: a clean Hyperion EXR at 256 samples per pixel and 320×240. A release regenerates the
+gallery with validation on and runs the Vulkan validation gate.
+
+### Running on a shared machine
+
+Tests are serialized and the GPU jobs (renders, the gallery, parity comparisons) saturate the GPU.
+Run one job at a time and one repository's test suite at a time. A capture lowers its own CPU
+priority, which helps during the capture but is no license for two captures at once. On a desktop
+machine that must stay responsive to other applications while a batch capture runs, set
+`HARMONIA_GPU_THROTTLE_PROFILE=courteous` (low Vulkan global queue priority, low per-queue priority,
+WDDM below-normal GPU process priority, and a `80%` duty-cycle target; `HARMONIA_THROTTLE_DUTY_PCT`
+adjusts the duty cycle, `server` stays full speed). See [Running](#running) and
+[Harmonia's README](../Harmonia/README.md#environment-variables).
 
 ---
 
@@ -501,7 +687,7 @@ Mouse wheel   slower / faster movement
 ESC           release the mouse; press again to quit
 ```
 
-A stationary camera accumulates; moving it shows TAA-stabilised single samples. The window title
+A stationary camera accumulates; moving it shows TAA-stabilized single samples. The window title
 shows the frame rate, frame time and EV100.
 
 ### Debug environment variables
@@ -522,7 +708,7 @@ exactly the value `1`; every other value keeps the feature off.
 | `THEIA_RADIANCE_CACHE=<0\|1>` | on in the window, off in captures and for animated or deforming scenes | Force the radiance cache |
 | `THEIA_SMS_PARTITION=<1..32>` | `16` | Resolution of the trust-region partition that builds the manifold-sampling prior; `1` removes the partition. Out-of-range values keep the default |
 | `THEIA_SMS_DIAGNOSTICS=1` | unset | Allocate a 64-slot diagnostics buffer and log manifold-sampling counters after each frame |
-| `THEIA_DEBUG_RAY_HIT_MODE=<f>` | `0` | Debug view of the primary ray hit, drawn by the forward pass instead of its shading. `1`: base colour of the re-traced hit. `2`: its shaded radiance without normal maps, which is direct light and emission only, so a scene lit only by the environment renders black. `3`: on the transparent pass the material index as colour (0 red, 1 green, 2 blue, anything else yellow); on the opaque pass it behaves as `2`. Clamped to 0..6; values above 3 have no effect |
+| `THEIA_DEBUG_RAY_HIT_MODE=<f>` | `0` | Debug view of the primary ray hit, drawn by the forward pass instead of its shading. `1`: base color of the re-traced hit. `2`: its shaded radiance without normal maps, which is direct light and emission only, so a scene lit only by the environment renders black. `3`: on the transparent pass the material index as color (0 red, 1 green, 2 blue, anything else yellow); on the opaque pass it behaves as `2`. Clamped to 0..6; values above 3 have no effect |
 | `THEIA_PASS_TIMING=1` | unset | Log the GPU time of the GI, motion-vector and TAA passes once per frame, for example `timing: gi 4.32 ms \| motion 0.10 ms \| taa 0.62 ms` |
 | `THEIA_FAULT_STAGE_ISOLATION=1` | unset | Offscreen, non-SMS async-capture fault localization: submit and observe initial graphics, GI emit, indirect replay, GI combine, motion and final graphics separately. Log 64-bit GPU timestamp intervals, finite host waits, frame/slot/queue/signal identities and total frame wall time. Query timeout/unavailability is pending, not a TDR diagnosis. This diagnostic changes scheduling and is not a production performance or parity mode |
 | `HARMONIA_FRAME_TIMING=1` (a switch of the shared library) | unset | With `--output`: wait for each accumulation frame and log its render time (`frame_timing_ms:<i>:<ms>`); Theia adds `camera_timing_ms:<ms>` for extracting a node-bound camera's pose from the evaluated scene and `tick_timing_ms: stamp <ms> \| tlas <ms>` for evaluating and stamping the instances, then synchronizing their transform/bounds buffers and updating the acceleration structure |
@@ -580,179 +766,17 @@ and shadow visibility remain. Partially opaque matte materials are rejected.
 
 ---
 
-## Building
-
-Requirements: the Vulkan SDK 1.4 (`VULKAN_SDK` must be set; it provides SDL3, slangc, volk and the
-VMA header), CMake 3.28+, Ninja, vcpkg (tomlplusplus, OpenImageIO, meshoptimizer) and either clang-cl
-in a Visual Studio command prompt or g++ on Linux. The GPU needs Vulkan 1.4, hardware ray tracing
-and mesh shaders: `VK_EXT_mesh_shader` is required, `VK_EXT_device_generated_commands` is optional.
-The features and extensions the device needs are listed in
-[Harmonia's README](../Harmonia/README.md#device-layer).
-
-```powershell
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-      -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
-      -DCMAKE_TOOLCHAIN_FILE="<vcpkg-root>/scripts/buildsystems/vcpkg.cmake"
-cmake --build build
-```
-
-The same configure, build and test steps exist as presets: `cmake --preset win`,
-`cmake --build --preset win`, `ctest --preset win`.
-
-On Linux, configure with `-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++` and run the tests with
-`ctest --test-dir build`. The Linux SDK does not contain SDL3; the distribution package is linked
-into the SDK directory. The recipe is in
-[Harmonia's README](../Harmonia/README.md#linux). macOS is not supported.
-
-To develop against working copies of the sibling repositories instead of the pinned release tags,
-add `-DFETCHCONTENT_SOURCE_DIR_AETHER=<path>` and `-DFETCHCONTENT_SOURCE_DIR_HARMONIA=<path>` to the
-configure (CI also sets `FETCHCONTENT_SOURCE_DIR_SLANG_MATH`).
-
-Slang shaders in `shaders/` are compiled at build time into `build/shaders/` by Harmonia's
-`compile_slang_shaders` rule and loaded from that directory through the `THEIA_SHADER_DIR` compile
-definition, never from the working directory.
-
----
-
-## Testing and verification
-
-### Module tests
-
-```powershell
-cd build
-ctest --output-on-failure      # module suite and analysis tests (runs the 15 long tests too!)
-ctest -E "FrameFixture" --output-on-failure   # non-long selection (106 of 121 on v1.3.0-pre-alpha)
-ctest -R "FrameFixture" --output-on-failure   # on demand only: the 15 long SMS/GI tests
-ctest -LE analysis              # module suite only (excludes label analysis)
-```
-
-The long SMS/GI `FrameFixture` class (15 tests on v1.3.0-pre-alpha) is **on demand only** and
-**never a release gate**: never run for releases or default verification, only when investigating
-a bug or on explicit owner request, with validation layers on to completion. On v1.3.0-pre-alpha
-there are **121 registered tests = 106 non-`FrameFixture` + 15 `FrameFixture`**; the non-long
-selection `ctest -E "FrameFixture"` passed **106/106** (0 failed, 0 skipped; including `test_tidy`,
-`test_arch` and the 5 AOV contract tests). OpenPBR BSDF conformance runs on GPU in Harmonia's
-real-shader suites.
-
-The module suite is one GoogleTest binary, `theia_module_tests` (`tests/module/`). It creates a
-hidden window and one Vulkan device with validation enabled, and covers:
-
-- scene build (meshlets, spheres, emissive-light synthesis) and the GPU cull pass (the compact list
-  grows for a scene past its initial capacity and is never written past its end);
-- animation (TLAS refit, instance transform synchronisation);
-- CPU contracts: RNG streams, Halton camera jitter, environment sampling, BSDF sampling, the
-  accumulation-reset decision, the `--frames-per-flip` flag and the pass-timing toggle;
-- manifold-sampling fixtures: the scene adapter, the shift, the resampling weights and whole GI
-  frames compared with independent reference integrals.
-
-Tests that need the device skip when no Vulkan context can be created. Every test is registered
-with `RUN_SERIAL`.
-
-### Static analysis and checks
-
-| Command | What it does | Exit codes |
-|---------|--------------|------------|
-| `python tools/check_arch.py` | Measures the include graph of `src/` against the contract in `ARCHITECTURE.md`: declared edges only, layer order, no cycles, no file of 1000 lines or more | 0 clean, 1 violations, 2 usage error, 77 skipped |
-| `python tools/check_dead.py --family ..` | Finds orphan headers, sources that are never compiled and FetchContent declarations that are never consumed; with `--family`, a header used by a sibling repository is not an orphan | 0 clean, 1 findings, 77 nothing scanned |
-| `python tools/check_tidy.py` | Runs clang-tidy over `build/compile_commands.json`; `clang-diagnostic-*`, `clang-analyzer-*` and `bugprone-*` findings fail, the rest are reported; the log is `build/clang_tidy.log` | 0 clean, 1 findings, 77 toolchain or database missing |
-| `cmake --build build --target verify-full` | Build, unfiltered `ctest` (includes on-demand `FrameFixture` tests!), `format-check`, `cppcheck` and `tidy`; use `ctest -E "FrameFixture"` plus the check targets for the non-long selection | non-zero on any failure |
-| `python tools/coverage.py` | Builds an instrumented tree configured with `-DTHEIA_COVERAGE=ON`, runs the tests and prints the coverage report for `src/` | 0 report, 1 failure, 77 LLVM tools missing, 2 usage |
-
-`ctest` registers `check_tidy.py` as `test_tidy`, the architecture check as `test_arch`, the
-documentation-reference check (`tools/check_docs_refs.py`, vendored like the others) as
-`test_docs_refs` and the dead-code check as `test_dead` (all with label `analysis`). `test_arch`
-and `test_docs_refs` are registered in every checkout and run as a step of the CI lint job;
-`test_dead` is registered where the sibling checkouts exist next to the repository. Sanitizers are
-available for Clang and GCC configures with `-DTHEIA_SANITIZER=address`, `undefined` or `thread`.
-The tools are described in [tools/README.md](tools/README.md).
-
-### Lint and continuous integration
-
-`.github/workflows/build.yml` runs on pushes to `main`, on pull requests targeting `main` and on
-manual dispatch:
-
-- A blocking lint job: clang-format pinned to 22.1.3, cppcheck over `src/` (no `error` finding
-  allowed), ruff, bandit, actionlint and yamllint. A different clang-format version reformats
-  differently and fails, so run the same commands locally before pushing.
-- Build jobs for Windows (clang-cl) and `ubuntu-26.04` (g++). They build only, because the tests
-  need a GPU. They check out the sibling repositories at their `main` heads through
-  `FETCHCONTENT_SOURCE_DIR_*` (for the development branches dev/gi-sms-restir and
-  wip/gi-sms-spatial-reuse, Harmonia at the branch of the same name), and fetch Aether without its
-  LFS assets. Every shader compiles at `-O2`, the GI kernel included: Slang 2026.23.1 compiles its
-  `main` entry in 4.6 GiB (Slang 2026.17 needed 23.8 GiB, which forced a -O0 CI kernel; the switch
-  is gone with the SDK 1.4.370.0 toolchain).
-
-A local Windows build does not prove a Linux build or a passing CI run; build and lint locally
-before pushing.
-
-### Parity against Hyperion
-
-Parity compares a Hyperion EXR (the reference) with a Theia EXR (the candidate). Both are pre-tonemap
-linear EXRs at the same resolution and in the same working colour space, over the 15 scenes of
-`Harmonia/tools/validation_manifest.toml` at 320×240, with 256 samples per pixel from Hyperion and
-256 accumulated frames from Theia. The comparison passes only when all four thresholds hold: mean
-difference ≤ 120 (in 1/255 units), relative MSE ≤ 250, SSIM ≥ 0.6 and luminance-histogram
-correlation ≥ 0.8. The thresholds belong to this budget and are recalibrated when it changes. The
-method and the scripts (`Harmonia/tools/compare_renders.py`,
-`Harmonia/tools/render_and_validate.py`, `Harmonia/tools/check_vulkan_validation.py`) are described
-in [Harmonia's README](../Harmonia/README.md#parity-methodology) and
-[Harmonia's tools/README.md](../Harmonia/tools/README.md); the measured values behind the
-thresholds are in [Harmonia's PLAN.md](../Harmonia/PLAN.md#7-parity-methodology).
-
-A reference must be clean: render Hyperion at high sample counts (`hyperion --spp 256`). A
-low-sample reference is noisy and inflates the difference; see
-[Aether's AGENTS.md](../Aether/AGENTS.md#render-presets--sample-counts-the-low-spp-reference-trap).
-
-Hyperion's Vulkan validation script (`Harmonia/tools/check_vulkan_validation.py`) has a default gate
-of **60 runs** (15 manifest scenes × 2 renderers × plain and `--glare`), checking both Vulkan
-validation messages and app-level `][WARNING`/`][ERROR` tags; it was **60/60 clean** on
-v1.3.0-pre-alpha with validation layers on.
-
-For the light-path AOV (`--aov`, see [Shared flags](#shared-flags-theia-relies-on)), Theia's
-`aovMain` entry runs its own deterministic shared-estimator per-vertex walk (stream `0xA0`) and
-checks that its 8 buckets sum to that walk's radiance (flag in bucket 0's `.w`), writing the same
-27-channel `<stem>_aov.exr` layout as Hyperion. Both renderers split with per-channel `float3`
-diffuse/glossy pass weights from `evalBSDFPassWeights` (`wT = 1 - wD - wG` in
-`Harmonia/shaders/aov_types.slang`) so the eight `AovBuckets` partition `Combined`, and route
-light-source hits by Cycles' rule (`direct` while no surface intervenes). Theia's v1 scope is
-that AOV walk — not the raster forward base or the production ReSTIR reservoir terms. Cycles
-comparisons need **Blender 5.4 Alpha or newer**; `hyp4` has not been run after the v1.2.3 bump/terminator and per-channel AOV changes, so
-pre-v1.2.3 Cycles numbers are historical only (`PLAN.md`).
-
-### Screenshots
-
-`tools/generate_gallery.ps1` renders the 30 gallery scenes at 1280×720 with 256 frames into
-`screenshots/`; the 4 Playground views and 2 static light-off Bistro views are rendered from their
-converted scene TOMLs at the same budget with validation layers on (36 README PNGs in all).
-Hyperion's gallery of the same scenes uses 64 samples per pixel, because 256 is too slow for the
-whole set and fireflies are acceptable in a showcase image. A parity reference is a separate
-artifact: a clean Hyperion EXR at 256 samples per pixel and 320×240. A release regenerates the
-gallery with validation on and runs the Vulkan validation gate.
-
-### Running on a shared machine
-
-Tests are serialised and the GPU jobs (renders, the gallery, parity comparisons) saturate the GPU.
-Run one job at a time and one repository's test suite at a time. A capture lowers its own CPU
-priority, which helps during the capture but is no licence for two captures at once. On a desktop
-machine that must stay responsive to other applications while a batch capture runs, set
-`HARMONIA_GPU_THROTTLE_PROFILE=courteous` (low Vulkan global queue priority, low per-queue priority,
-WDDM below-normal GPU process priority, and a `80%` duty-cycle target; `HARMONIA_THROTTLE_DUTY_PCT`
-adjusts the duty cycle, `server` stays full speed). See [Running](#running) and
-[Harmonia's README](../Harmonia/README.md#environment-variables).
-
----
-
 ## Conventions
 
 - Defects are fixed in the code that owns them. A tolerance is never loosened, and no special case
   or clamp is added, to make a test pass. A compiler warning fails the build and a Vulkan
   validation message is a bug.
-- Behaviour is parameter-driven. A change in behaviour flows through a flag, a config struct, a
+- Behavior is parameter-driven. A change in behavior flows through a flag, a config struct, a
   push constant or a `THEIA_*` toggle, and each knob is documented where it lives.
 - The path reservoir has no temporal merge, and none is added back. A streamed temporal merge
   re-selects history and double-counts it on heavy-tailed path candidates; measured, it rendered
   cornell indirect lighting 2.8 % too dark at 1024 frames, and capping the sample count does not
-  help. Spatial reuse reads the neighbours' unmerged local reservoirs, and accumulation already
+  help. Spatial reuse reads the neighbors' unmerged local reservoirs, and accumulation already
   integrates over time. The direct-light reservoir's temporal merge has the same latent bias, which
   is invisible on light-tailed direct lighting.
 - The denoiser, TAA and the interactive tiers are presentation stages, never part of the estimator.
@@ -764,7 +788,7 @@ adjusts the duty cycle, `server` stays full speed). See [Running](#running) and
   scene is known not to repeat pixel for pixel ([Known limitations](#known-limitations)). Theia's
   random numbers come from the pixel, the frame index, the bounce and the base seed. `GiPass` needs
   its per-frame-slot descriptor buffers and the reservoir barrier in `GiPass::record`; both protect
-  in-flight frames.
+  the frame slots.
 - The GPU decides what is drawn. Dispatch counts and per-draw indices are GPU-resident, and the host
   reads back only completion and error status.
 - Vulkan features are core or `KHR`/`EXT` only. Vendor extensions (`VK_NV_*`, `VK_AMD_*`,
@@ -795,29 +819,6 @@ adjusts the duty cycle, `server` stays full speed). See [Running](#running) and
   on both `windows-latest` and `ubuntu-26.04` on the exact release commit (`build.yml` triggers on
   pushes to `main`, not on tags). `git ls-remote --tags origin` equals `git tag -l`.
 
----
-
-## Repository layout
-
-| Path | Content |
-|------|---------|
-| `src/demo/` | The application: `Application.cpp` (frame recording, camera, resize), `ApplicationInput.cpp` (input handling), `ApplicationCompute.cpp` (GI dispatch, async-compute path, camera placement, `buildGiFrameParams`), `main.cpp` (argument parsing), `ViewAccumulation.hpp`, `EnvImportanceResources.hpp` |
-| `src/theia/scene/` | `Scene`: meshlet build, GPU buffers, BLAS and TLAS build and update |
-| `src/theia/camera/` | `CameraController.hpp` (first-person camera), `CameraJitter.hpp` (Halton jitter) |
-| `src/theia/depth/` | `HiZPass`: the depth pyramid |
-| `src/theia/cull/` | `GpuCullPass` (frustum cull), `GpuDrivenState` (draw issue, meshlet visibility), `LightCuller` (Forward+) |
-| `src/theia/renderer/`, `src/theia/pipelines/` | `ForwardRenderer` (the rasterizer) and `PassTimer` |
-| `src/theia/gi/` | `GiPass`: the GI compute stage and its manifold-sampling wiring |
-| `src/theia/postfx/` | `MotionVectorPass`, `TaaPass` |
-| `shaders/` | The entry shaders and shader modules; compiled to `build/shaders/` |
-| `tests/module/`, `tests/shaders/` | The module suite and its test shaders |
-| `tools/` | Analysis and qualification scripts, see [tools/README.md](tools/README.md) |
-| `screenshots/` | The gallery |
-| `CMakeLists.txt` | Build graph, dependency pins, `THEIA_ENTRY_SHADERS` |
-
-The module boundaries and the allowed dependencies are defined in
-[ARCHITECTURE.md](ARCHITECTURE.md).
-
 ## Known limitations
 
 - Skinned and morphed meshes skip frustum and occlusion culling until a per-frame bounds update
@@ -842,10 +843,10 @@ The open items and the measured baselines are listed in [PLAN.md](PLAN.md).
 
 | Document | Content |
 |----------|---------|
-| [AGENTS.md](AGENTS.md) | Short orientation: where things are and which mistakes are easy to make |
+| [AGENTS.md](AGENTS.md) | The orientation for coding agents: where things are and which mistakes are easy to make |
 | [PLAN.md](PLAN.md) | Outstanding work, working rules, measured baselines and the release history |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | The layers, modules and the machine-checked include contract |
-| [tools/README.md](tools/README.md) | Reference of every script in `tools/` |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The detailed design and the module contract: the layers, modules, the frame, the GPU scene, the host wiring and the machine-checked include contract |
+| [tools/README.md](tools/README.md) | Every tool in `tools/`: purpose, call, output, exit codes |
 | [RELEASE_NOTES.md](RELEASE_NOTES.md) | Notes of the recent releases |
 | [Harmonia README](../Harmonia/README.md) | Command-line flags, scene loading, the material model, the shared shaders, the denoiser and the two-tier output contract, the device layer and the pipeline binary cache, the parity methodology |
 | [Harmonia tools](../Harmonia/tools/README.md) | The parity, validation and source-checking tools |
@@ -858,7 +859,7 @@ The open items and the measured baselines are listed in [PLAN.md](PLAN.md).
 | Library | Purpose |
 |---------|---------|
 | [Aether](https://github.com/McNopper/Aether) | Scene and material file formats (`.scene.toml` / `.materials.toml` / OBJ), GPU-agnostic CPU data |
-| [Harmonia](https://github.com/McNopper/Harmonia) | Shared Vulkan foundation (`harmonia::app::App` host, core, presentation, color, tonemapping, shared GPU types) |
+| [Harmonia](https://github.com/McNopper/Harmonia) | Shared Vulkan foundation (`harmonia::app::App` host, core, presentation, color, tone mapping, shared GPU types) |
 | [Vulkan SDK](https://vulkan.lunarg.com/) | Vulkan 1.4 API, SDL3, volk, VMA, Slang compiler |
 | [volk](https://github.com/zeux/volk) | Vulkan loader |
 | [VMA](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | GPU memory allocation (via Harmonia) |
@@ -870,7 +871,7 @@ The open items and the measured baselines are listed in [PLAN.md](PLAN.md).
 
 ## References
 
-The BSDF, volumetric, colour-science and denoising references are listed in
+The BSDF, volumetric, color-science and denoising references are listed in
 [Harmonia's README](../Harmonia/README.md#references), the shared implementation. Below are the
 references specific to a real-time renderer.
 
@@ -883,7 +884,7 @@ references specific to a real-time renderer.
 | [Meshoptimizer — Arseny Kapoulkine](https://github.com/zeux/meshoptimizer) | `meshopt_buildMeshlets`, `meshopt_computeMeshletBounds`, cone culling |
 | Bitterli, Wyman, Pharr, Shirley, Lefohn & Jarosz — ["Spatiotemporal Reservoir Resampling for Real-Time Ray Tracing with Dynamic Direct Lighting" (ACM TOG / SIGGRAPH 2020)](https://doi.org/10.1145/3386569.3392481) | ReSTIR for emissive-triangle direct lighting |
 | Lin, Kettunen & Wyman — ["ReSTIR PT Enhanced: Algorithmic Advances for Faster and More Robust ReSTIR Path Tracing" (PACMCGIT 2026)](https://doi.org/10.1145/3804494) | The multi-bounce path reservoir and its reconnection shift |
-| Junkins, Kettunen, Lin, Ramamoorthi & Wyman — [Compatibility-Guided Neighbor Selection (HPG 2026)](https://research.nvidia.com/labs/rtr/publication/junkins2026compatibility/) | Neighbour choice for spatial reuse |
+| Junkins, Kettunen, Lin, Ramamoorthi & Wyman — [Compatibility-Guided Neighbor Selection (HPG 2026)](https://research.nvidia.com/labs/rtr/publication/junkins2026compatibility/) | Neighbor choice for spatial reuse |
 | Hong et al. — ["Sample Space Partitioning and Spatiotemporal Resampling for Specular Manifold Sampling" (SIGGRAPH Asia 2025)](https://doi.org/10.1145/3757377.3763927) | Manifold sampling with reservoir reuse |
 | Gribb & Hartmann — ["Fast Extraction of Viewing Frustum Planes from the World-View-Projection Matrix" (2001)](https://www.gamedevs.org/uploads/fast-extraction-viewing-frustum-planes-from-world-view-projection-matrix.pdf) | Frustum plane extraction in the cull shader |
 | Olsson & Assarsson — ["Tiled Shading" (Journal of Graphics, GPU, and Game Tools 15(4), 2011)](https://doi.org/10.1080/2151237X.2011.621761) | Forward+ light lists |

@@ -9,7 +9,7 @@ the engine, the host contract, the start-up and capture sequences) is described 
 Theia is built in three layers. The bottom layer, `scene`, holds the GPU scene layout. The middle
 layer, `renderer`, holds the culling, depth, rasterizer, global-illumination and post-processing
 modules that consume the scene. The top layer, `host`, holds the thin demo application.
-Dependencies point downwards only.
+Dependencies point downward only.
 
 Theia never depends on Hyperion. The two renderers are siblings: code that both of them needs goes
 down into Harmonia, and a `hyperion/` include violates the contract.
@@ -243,7 +243,7 @@ flowchart TB
 A camera move, an animation tick or a resize restarts the accumulation through
 `ViewAccumulationGate` (`src/demo/ViewAccumulation.hpp`); TAA is enabled by the same signal.
 
-## The scene build and the GPU layout
+## The GPU scene
 
 `theia::Scene` subclasses Harmonia's `SceneBase` and so is the `ISceneBuilder` that
 `SceneLoader` streams into. Three hooks are Theia's:
@@ -258,7 +258,7 @@ A camera move, an animation tick or a resize restarts the accumulation through
 |----------|--------|---------|
 | `GpuInstance` (40 bytes) | one row per instance | mesh and material index, vertex and index offset and count, meshlet offset and count, kind, flags |
 | `GpuInstanceBounds` (24 bytes) | one row per instance | world-space AABB for the frustum cull; skinned meshes use an inflated radius so they are never culled |
-| `GpuMeshlet` (32 bytes) | one row per meshlet | vertex and triangle offset and count, object-space centre and radius for the Hi-Z test |
+| `GpuMeshlet` (32 bytes) | one row per meshlet | vertex and triangle offset and count, object-space center and radius for the Hi-Z test |
 | Buffers | `instance`, `instanceBounds`, `material` (Harmonia `GpuMaterial`), `vertex` and `vertexRest`, `index`, `meshlet`, `meshletVertex`, `meshletTriangle`, `light`, `emissiveTriangle`, `emissiveCdf`, `instanceTransform` and `prevInstanceTransform` (motion), `objectId` | the whole scene in device-local memory; dynamic meshes keep their rest pose in `vertexRest` |
 | Acceleration structures | one BLAS per unique mesh (Harmonia `scene_rt`), one TLAS owned by `Scene` | refit per animation tick, rebuild every 128th update |
 | Descriptor sets | set 0 geometry, set 1 materials, lights and TLAS, set 2 environment and lens, set 3 bindless textures (2048 entries) | shared by the forward pass and the GI pass |
@@ -294,7 +294,7 @@ defaults.
 
 [harmonia-interfaces]: https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md#static-view-of-the-interfaces
 
-## Rules for changes
+## Changing the contract
 
 - Add an include only along a declared edge. A new dependency is first declared as an `allow` line
   in the contract, then used.
@@ -316,7 +316,7 @@ defaults.
   as diagram drift. How to change a contract, with the procedure and the `--derive` draft, is in
   [Harmonia's ARCHITECTURE.md][harmonia-change].
 
-[harmonia-change]: https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md#how-to-change-the-contract
+[harmonia-change]: https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md#changing-the-contract
 
 ## Shapes that are intentional
 

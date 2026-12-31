@@ -1,8 +1,9 @@
 # AGENTS.md — Theia
 
-Short orientation for working in this repository. The full description of the renderer, its flags,
-the build, the verification steps and the conventions is in [README.md](README.md). Outstanding
-work, measured baselines and the release history are in [PLAN.md](PLAN.md).
+Short orientation for coding agents working in this repository. The reference for people, the full
+description of the renderer, its flags, the build, the verification steps and the conventions, is in
+[README.md](README.md). Outstanding work, measured baselines and the release history are in
+[PLAN.md](PLAN.md).
 
 ## What this repository is
 
@@ -96,7 +97,7 @@ EXR, never a low-spp reference. Harmonia's `check_vulkan_validation` default gat
 (15 scenes × 2 renderers × plain+glare). Cycles references need Blender 5.4 Alpha+; `hyp4` is not run on
 v1.2.3 yet. The gallery in `screenshots/` is 1280×720 at 256 frames, validation on (36 README
 PNGs incl. 4 Playground + 2 Bistro); Hyperion gallery uses 64 spp. See
-[Testing and verification](README.md#testing-and-verification) and
+[Testing](README.md#testing) and
 [Parity against Hyperion](README.md#parity-against-hyperion).
 
 ## Gotchas
@@ -183,7 +184,7 @@ ctest --test-dir build -E "FrameFixture" --output-on-failure
   and `verify-full` run the slow `FrameFixture` tests too ([Module tests](README.md#module-tests)).
 - **Validation stays on.** `VK_LAYER_KHRONOS_validation` is on by default; `--no-validation` is
   interactive-only, never for tests/captures/gates; a VUID is a defect.
-- Tests are serialised (`RUN_SERIAL`) and GPU jobs saturate the GPU: **one job and one
+- Tests are serialized (`RUN_SERIAL`) and GPU jobs saturate the GPU: **one job and one
   repository's suite at a time**. `ctest -LE analysis` runs tests without the `analysis` label.
 - `tools/check_arch.py` measures `src/` against `ARCHITECTURE.md`. The `arch` block in that file is
   the contract and changes only when the architecture itself changes; the diagrams between the
@@ -193,13 +194,13 @@ ctest --test-dir build -E "FrameFixture" --output-on-failure
 - CI (`.github/workflows/build.yml`) builds on Windows and Linux and runs the lint job; it never
   runs the tests. Build warning-clean and run the lint commands locally before pushing.
 - Details, the Linux recipe and the analysis lanes are in
-  [Building](README.md#building) and [Testing and verification](README.md#testing-and-verification).
+  [Building](README.md#building) and [Testing](README.md#testing).
 
 ## Conventions
 
 - Defects are fixed in the code that owns them. A tolerance is never loosened to make a test pass;
   a Vulkan validation message is a bug; a compiler warning fails the build.
-- Behaviour is parameter-driven (flags, config structs, push constants, `THEIA_*` toggles), and
+- Behavior is parameter-driven (flags, config structs, push constants, `THEIA_*` toggles), and
   each knob is documented where it lives.
 - Code shared 1:1 with Hyperion goes down into Harmonia. Theia never depends on Hyperion.
 - Vulkan features are core or `KHR`/`EXT` only; no vendor extensions.

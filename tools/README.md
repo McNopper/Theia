@@ -1,8 +1,9 @@
 # Tools
 
-The scripts in this directory fall into three groups: the analysis checks that also run under
-`ctest`, the drivers for static analysis and coverage, and the qualification scripts that answer
-one question each with sequential Theia and Hyperion renders.
+The scripts in this directory fall into three groups: the repository checks (the analysis checks
+that also run under `ctest`, and the coverage driver), the script that renders the gallery, and
+the qualification scripts that answer one question each with sequential Theia and Hyperion
+renders.
 
 | Script | Group | Needs | Question it answers |
 |--------|-------|-------|---------------------|
@@ -21,9 +22,9 @@ one question each with sequential Theia and Hyperion renders.
 All scripts are run from the repository root. Exit code 77 means "skipped": a toolchain or an input
 is missing, and `ctest` treats it as a skip.
 
-## Analysis checks
+## Repository checks
 
-### `check_arch.py`
+### check_arch.py
 
 The vendored engine (version 1.5.2) of the check-arch skill. It reads the `#include` lines of every
 `.hpp` and `.cpp` file under `src/` and compares the resulting graph with the contract in the `arch`
@@ -51,7 +52,7 @@ runs the same command; the engine is vendored, so no per-user installation is ne
 
 Exit codes: 0 clean, 1 violations, 2 usage or contract error, 77 skipped.
 
-### `check_docs_refs.py`
+### check_docs_refs.py
 
 The vendored engine of the documentation-reference check (the same file in every repository of
 the family). It reads every tracked Markdown file and reports a relative link that resolves to no
@@ -66,7 +67,7 @@ python tools/check_docs_refs.py . --local      # accept generated artifacts in t
 `ctest` registers the script as `test_docs_refs` in every checkout; the CI lint job runs the
 same command. Exit codes: 0 clean, 2 findings, 1 usage or I/O error.
 
-### `check_dead.py`
+### check_dead.py
 
 The vendored engine (version 1.1.2) of the check-dead skill. It reports three classes of findings:
 
@@ -92,9 +93,7 @@ Output: one line per finding, with `--report` the derived scan roots and file co
 
 Exit codes: 0 clean, 1 findings, 77 nothing scanned.
 
-## Static analysis and coverage
-
-### `check_tidy.py`
+### check_tidy.py
 
 Runs clang-tidy over every project translation unit in `build/compile_commands.json`, in parallel.
 clang-tidy is taken from the LLVM component of the newest Visual Studio installation (found through
@@ -107,12 +106,12 @@ python tools/check_tidy.py [--db build\compile_commands.json] [--jobs N]
 
 Output: findings are classified by the `WarningsAsErrors` list of `.clang-tidy`. `clang-diagnostic-*`,
 `clang-analyzer-*` and `bugprone-*` findings are printed and fail the run; `modernize-*`,
-`performance-*` and `portability-*` findings are summarised by count and do not fail. The complete
+`performance-*` and `portability-*` findings are summarized by count and do not fail. The complete
 output per file goes to `build/clang_tidy.log`. `ctest` registers the script as `test_tidy`.
 
 Exit codes: 0 clean, 1 failing findings, 77 clang-tidy or the database missing.
 
-### `coverage.py`
+### coverage.py
 
 Builds an instrumented tree, runs the tests with profiling enabled and prints the coverage report
 for `src/`.
@@ -187,7 +186,7 @@ python tools/qualify_sms.py --stage stability    --case C1
 
 `--stage` is required. `--case` selects a fixture and defaults to `C1`; the cases are `C1`, `C2`,
 `C3`, `COMPLEX_CASE`, `DRAGON` and `HYBRID`. Each case names a scene and a region of interest in
-normalised coordinates (the `CASES` table at the top of the script). The stages run in the order
+normalized coordinates (the `CASES` table at the top of the script). The stages run in the order
 above; every stage after `reference` needs the reference that `reference` stored:
 
 | Stage | What it does | What passes |
