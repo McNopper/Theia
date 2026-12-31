@@ -93,3 +93,6 @@ __pycache__/
 
 # GPU fault-diagnostics dumps (FaultDiagnostics writes these to the CWD on a device fault)
 device_fault_*.bin
+# Mermaid diagram gate: the pinned npm install of tools/mermaid
+node_modules/
+tools/mermaid/node_modules/

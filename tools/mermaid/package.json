@@ -1,0 +1,14 @@
+{
+  "name": "harmonia-mermaid-check",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Parses and renders every Mermaid block of the repository's Markdown with Mermaid v13 (the documentation diagram gate).",
+  "type": "module",
+  "scripts": { "check": "node check_mermaid.mjs ../.." },
+  "engines": { "node": ">=20" },
+  "devDependencies": {
+    "@mermaid-js/layout-grid": "13.0.0",
+    "jsdom": "26.1.0",
+    "mermaid": "13.0.0"
+  }
+}

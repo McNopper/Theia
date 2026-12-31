@@ -71,6 +71,14 @@ jobs:
           python tools/check_arch.py --repo . --doc ARCHITECTURE.md
           python tools/check_docs_refs.py . --strict
 
+      - name: Mermaid diagrams (v13)
+        # every mermaid block of the tracked Markdown must parse and render with the
+        # pinned Mermaid 13 (tools/mermaid); a diagram that fails fails the push.
+        working-directory: tools/mermaid
+        run: |
+          npm ci --no-audit --no-fund
+          node check_mermaid.mjs ../..
+
       - name: actionlint
         run: actionlint .github/workflows/build.yml
 
