@@ -888,7 +888,7 @@ and shadow visibility remain. Partially opaque matte materials are rejected.
   `ApplicationInput.cpp`). Theia's classes live in `namespace theia`.
 - A new compute entry point is added to `THEIA_ENTRY_SHADERS` in `CMakeLists.txt`; without it the
   SPIR-V is never compiled and the shader fails to load at runtime. A new Slang module that is not
-  an entry point is added to `COMPILE_SLANG_EXTRA_DEPENDS` there as well.
+  every `*.slang` of `shaders/` and of Harmonia's shader directory is already a dependency of every entry (`compile_slang_shaders` globs them).
 - Flags specific to Theia go into `src/demo/main.cpp`; flags shared with Hyperion go into
   Harmonia's `CliParser`.
 - The contracts of the shared BSDF apply unchanged: hit records carry the raw outward-winding

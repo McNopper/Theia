@@ -126,9 +126,9 @@ Each of these has cost a debugging cycle.
   `shaders/sms_scene.slang`). A failed shading reconstruction never proves a shadow ray is clear.
   The host never accumulates an unfinished frame:
   [Specular manifold sampling](README.md#specular-manifold-sampling).
-- Register new compute entries in `THEIA_ENTRY_SHADERS` and non-entry modules in
-  `COMPILE_SLANG_EXTRA_DEPENDS` in `CMakeLists.txt`, or SPIR-V is missing/stale
-  ([Conventions](README.md#conventions)).
+- Register new compute entries in `THEIA_ENTRY_SHADERS` in `CMakeLists.txt`, or their SPIR-V is never
+  compiled; shared modules need no list, every `*.slang` of `shaders/` and of Harmonia's shader
+  directory is already a dependency of every entry ([Conventions](README.md#conventions)).
 - CI compiles every `THEIA_ENTRY_SHADERS` entry at `-O2` (Slang 2026.23.1; the old -O0 CI switch is
   gone) ([Lint and continuous integration](README.md#lint-and-continuous-integration)).
 - One mesh draw sequence: `SV_DrawIndex` counts within a sequence, so a sequence per instance

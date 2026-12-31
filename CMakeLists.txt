@@ -405,16 +405,9 @@ set(COMPILE_SLANG_EXTRA_INCLUDE_DIRS "${HARMONIA_SHADER_SOURCE_DIR}")
 # Every entry compiles at -O2 (CompileShaders.cmake), the GI kernel included: Slang 2026.23.1
 # compiles its main entry in 4.6 GiB. Slang 2026.17 needed 23.8 GiB and forced a -O0 CI kernel
 # (THEIA_CI_GI_KERNEL_UNOPTIMIZED); the switch is gone with that toolchain (PLAN.md, history).
-set(COMPILE_SLANG_EXTRA_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gi_sms.slang"
-    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gi_reservoir.slang"
-    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sms_context.slang"
-    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sms_shift.slang"
-    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sms_reuse.slang"
-    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sms_resampling.slang"
-    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/thin_lens.slang"
-    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_tangent.slang")
+# Every *.slang of the shader root and of COMPILE_SLANG_EXTRA_INCLUDE_DIRS is already a
+# dependency of every entry (compile_slang_shaders globs them).
 compile_slang_shaders(theia_shaders "${THEIA_SHADER_OUTPUT_DIR}" ${THEIA_ENTRY_SHADERS})
-unset(COMPILE_SLANG_EXTRA_DEPENDS)
 unset(COMPILE_SLANG_EXTRA_INCLUDE_DIRS)
 
 # The light-path AOV second dispatch (LIGHT_PATH_AOV_DESIGN.md, Theia): `aovMain` is
