@@ -14,6 +14,9 @@ import sms_transport;
 [[vk::binding(13,0)]] Sampler2D<float4> t_smsTextures[];
 [[vk::binding(14,0)]] StructuredBuffer<float> t_smsEmitterCdf;
 [[vk::binding(19,0)]] StructuredBuffer<float4x4> t_smsInstanceTransforms;
+/// The scene's texture-metadata table (the GI set's reserved binding 22): the per-map UV transform and
+/// projection of a receiver's maps, resolved in the compute pass from the material's row.
+[[vk::binding(22,0)]] StructuredBuffer<GpuTextureMeta> t_smsTextureMeta;
 
 struct TheiaSmsHit {
     SmsManifoldVertex vertex;
@@ -26,8 +29,10 @@ float3 theiaSmsUnitDerivative(float3 normal,float magnitude,float3 derivative) {
 }
 
 struct TheiaSmsTextureSampler : ISurfaceTextureSampler {
-    float4 sampleTex(uint index,float2 uv) {
-        return t_smsTextures[NonUniformResourceIndex(index)].SampleLevel(uv,0.0);
+    float4 sampleTex(GpuMaterial mat,uint slot,TextureCoordinates c) {
+        const uint index=materialTextureSlot(mat,slot);
+        return t_smsTextures[NonUniformResourceIndex(index)].SampleLevel(
+            textureCoordinates(materialTextureMeta(mat,slot,t_smsTextureMeta),c),0.0);
     }
 };
 

@@ -254,9 +254,11 @@ bool GiPass::createDescriptors() {
                                                                                           // (cur, RW)
         {21, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}, // GI2 PT path reservoirs
                                                                                           // (prev, RO)
-        {22, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}, // (slot reserved - former
-                                                                                          // GI-ENH pairing maps,
-                                                                                          // removed by GI-CG)
+        // The texture-metadata table (per-map UV transform and projection; a null descriptor when
+        // no material has texture metadata) takes the layout's reserved slot. The layout keeps
+        // its 36 bindings on purpose: the driver's pipeline JIT is sensitive to its shape
+        // (PLAN.md, the layout part of the codegen cliff).
+        {22, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}, // texture-metadata table
         {23, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}, // GI-ENH shift share (cur,
                                                                                           // RW)
         {24, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}, // GI-ENH shift share (prev,
@@ -284,8 +286,9 @@ bool GiPass::createDescriptors() {
 
     // MOD1: no UPDATE_AFTER_BIND — incompatible with DESCRIPTOR_BUFFER layouts.
     constexpr VkDescriptorBindingFlags kTextureFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
-    const std::array<VkDescriptorBindingFlags, 36> bindingFlags{
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, kTextureFlags, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const std::array<VkDescriptorBindingFlags, 36> bindingFlags{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, kTextureFlags,
+                                                                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                                0, 0, 0, 0, 0, 0};
     const VkDescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsInfo{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
         .bindingCount = static_cast<std::uint32_t>(bindingFlags.size()),
@@ -411,6 +414,7 @@ void GiPass::updateDescriptors(const FrameParams& params) {
             w.writeUniformBufferHandle(*m_ctx, 34, VK_NULL_HANDLE, 0U);
         }
         w.writeStorageBufferHandle(*m_ctx, 35, scene->lightBuffer());
+        w.writeStorageBufferHandle(*m_ctx, 22, scene->textureMetadataBuffer());
         w.writeStorageBufferHandle(*m_ctx, 14, scene->emissiveCdfBuffer());
         w.writeSampledImage(*m_ctx, 15, params.gradientVarianceView, VK_IMAGE_LAYOUT_GENERAL);
         w.writeStorageBufferHandle(*m_ctx, 19, scene->instanceTransformBuffer());

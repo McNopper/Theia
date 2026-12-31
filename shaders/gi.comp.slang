@@ -33,6 +33,12 @@ import thin_lens;       // the per-pixel thin-lens primary ray shared with the f
 };
 
 [[vk::binding(35, 0)]] StructuredBuffer<GpuLight> lights;
+/// The scene's texture-metadata table: rows of kMaterialTextureSlots GpuTextureMeta, one per
+/// material with a map whose UV transform or projection is not the identity (GpuMaterial::fuzzRoughPad.y
+/// is the material's row plus one). A null descriptor when no material has texture metadata. Binding 22 is the
+/// layout's reserved slot: the descriptor-set layout keeps its 36 bindings, whose shape the driver's
+/// pipeline JIT is sensitive to (Theia/PLAN.md, the layout part of the codegen cliff).
+[[vk::binding(22, 0)]] StructuredBuffer<GpuTextureMeta> textureMeta;
 
 [[vk::push_constant]]
 cbuffer GiPC {
@@ -442,7 +448,21 @@ struct GiHit {
     float2 uv;
     float3 tangent;
     float  dist;      // committed ray T (used for volumetric medium boundary transmittance)
+    // The hit in the object space of the instance: its position and outward geometric normal, for
+    // the box, sphere and tube texture projections (TextureCoordinates). NaN on a hit rebuilt from
+    // a record that carries none (the reconnection shifts): such a material is refused there.
+    float3 objectPosition;
+    float3 objectNormal;
 };
+
+/// The texture coordinates of a GiHit for the shared surface module.
+TextureCoordinates hitTextureCoordinates(GiHit hit) {
+    TextureCoordinates c;
+    c.uv = hit.uv;
+    c.objectPosition = hit.objectPosition;
+    c.objectNormal = hit.objectNormal;
+    return c;
+}
 
 // maxComp lives in math.slang (imported).
 
@@ -497,7 +517,11 @@ GiHit reconstructGiHitFromQuery(float2 committedBary, float committedRayT, uint 
     // re-entry, repeated absorption).
     hit.worldPos = p0 * bary.x + p1 * bary.y + p2 * bary.z;
     TriangleGeometry g = reconstructTriangleGeometry(p0, p1, p2, n0, n1, n2, uv0, uv1, uv2, bary);
+    TriangleObjectGeometry object = reconstructTriangleObjectGeometry(vertices[i0].position, vertices[i1].position,
+                                                                      vertices[i2].position, bary);
     hit.uv = g.uv;
+    hit.objectPosition = object.position;
+    hit.objectNormal = object.normal;
     hit.tangent = g.tangent;
     hit.shadingNormal = g.shadingNormal;
     hit.geoNormal = g.geoNormal;
@@ -741,8 +765,13 @@ uint radCacheCellIndex(float3 p) {
 /// estimator-pure capture. `kMaxMaterialLod` bounds the blur.
 struct TheiaTextureSampler : ISurfaceTextureSampler {
     float coneUvFootprint; // 0 = mip 0 (full); callers MUST initialize (set below)
-    float4 sampleTex(uint idx, float2 uv) {
+    /// Map slot `slot` of `mat`: its bindless index, its per-map metadata (the UV transform and the
+    /// projection, from the texture-metadata table; a material without a row, fuzzRoughPad.y = 0,
+    /// samples the mesh UV untouched), the lookup coordinates, the fetch.
+    float4 sampleTex(GpuMaterial mat, uint slot, TextureCoordinates c) {
+        const uint idx = materialTextureSlot(mat, slot);
         const Sampler2D t = t_bindless[NonUniformResourceIndex(idx)];
+        const float2 uv = textureCoordinates(materialTextureMeta(mat, slot, textureMeta), c);
         if (coneUvFootprint <= 0.0) {
             return t.SampleLevel(uv, 0.0);
         }
@@ -754,20 +783,23 @@ struct TheiaTextureSampler : ISurfaceTextureSampler {
     }
 };
 
-/// Interpolated UV of a triangle, from its BLAS primitive index within an instance.
-/// Only the UV is reconstructed — the opacity test needs nothing else.
-float2 triangleUv(uint instIdx, uint tri, float2 bary) {
+/// Texture coordinates of a triangle hit, from its BLAS primitive index within an instance: the
+/// interpolated UV and the object-space half (the vertices are object-space), so an opacity map
+/// with a projection resolves exactly as on the camera path. NaN without a triangle.
+TextureCoordinates triangleHitTextureCoordinates(uint instIdx, uint tri, float2 bary) {
     const GpuInstance inst = instances[instIdx];
     const uint base = inst.indexOffset + tri * 3u;
     if (base + 2u >= inst.indexOffset + inst.indexCount) {
-        return 0.0.xx;
+        return textureCoordinatesWithoutObjectSpace(0.0.xx);
     }
     const float b1 = bary.x;
     const float b2 = bary.y;
-    const float b0 = 1.0 - b1 - b2;
-    return vertices[indices[base + 0u]].uv * b0
-         + vertices[indices[base + 1u]].uv * b1
-         + vertices[indices[base + 2u]].uv * b2;
+    const float3 weights = float3(1.0 - b1 - b2, b1, b2);
+    GpuVertex v0 = vertices[indices[base + 0u]];
+    GpuVertex v1 = vertices[indices[base + 1u]];
+    GpuVertex v2 = vertices[indices[base + 2u]];
+    TriangleObjectGeometry object = reconstructTriangleObjectGeometry(v0.position, v1.position, v2.position, weights);
+    return triangleTextureCoordinates(object, v0.uv * weights.x + v1.uv * weights.y + v2.uv * weights.z);
 }
 
 /// OpenPBR presence weight α at a triangle hit — the RayQuery counterpart of
@@ -777,7 +809,7 @@ float triangleOpacity(uint instIdx, uint tri, float2 bary) {
     TheiaTextureSampler tex;
     tex.coneUvFootprint = 0.0; // PERF8: opacity ALWAYS mip 0 (exact cutout parity)
     return evalGeometryOpacity(materials[instances[instIdx].materialIndex], tex,
-                               triangleUv(instIdx, tri, bary));
+                               triangleHitTextureCoordinates(instIdx, tri, bary));
 }
 
 /// PERF8: world-space UV gradient magnitude of the hit triangle (UV units per world
@@ -863,7 +895,8 @@ SurfaceHit makeSurfaceHit(GiHit h, float3 wo, float coneUvFootprint = 0.0) {
     GpuMaterial mat = materials[h.materialIdx];
     TheiaTextureSampler tex;
     tex.coneUvFootprint = coneUvFootprint;
-    SurfaceFrame f = applyOpenPbrTextureMaps(mat, tex, wo, h.shadingNormal, h.geoNormal, h.tangent, h.uv);
+    SurfaceFrame f = applyOpenPbrTextureMaps(mat, tex, wo, h.shadingNormal, h.geoNormal, h.tangent,
+                                             hitTextureCoordinates(h));
 
     SurfaceHit surf;
     surf.position  = h.worldPos;
@@ -2079,6 +2112,9 @@ bool tryReconnectionShift(SurfaceHit primary, PathReservoir neighbor, float adap
 
     // Rebuild x_k's surface exactly from its raw identity; the new incoming direction
     // yields the correct side/backface and shading frame (makeSurfaceHit semantics).
+    // A material that projects its maps needs the object-space data the record does not carry: x_k
+    // would be rebuilt without it, so the shift falls back to the full replay.
+    if (materials[rec.xkMaterialIdx].fuzzRoughPad.z != 0.0) return false;
     GiHit hK;
     hK.hit = true;
     hK.materialIdx = rec.xkMaterialIdx;
@@ -2088,6 +2124,10 @@ bool tryReconnectionShift(SurfaceHit primary, PathReservoir neighbor, float adap
     hK.uv = rec.xkUv;
     hK.tangent = rec.xkTangent;
     hK.dist = 0.0;
+    // The record carries no object-space data: a material whose maps project would resolve NaN
+    // below, so it takes the full replay shift instead (the guard above).
+    hK.objectPosition = asfloat(0x7FC00000u).xxx;
+    hK.objectNormal = asfloat(0x7FC00000u).xxx;
     const float3 toXk = rec.xkPos - primary.position;
     const float distXk = max(length(toXk), 1.0e-6);
     const float3 wp = toXk / distXk;  // connection direction (my primary -> x_k)
@@ -2299,6 +2339,9 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
     }
 
     // ── Rebuild x_k's surface (same as k=2). ──
+    // A material that projects its maps needs the object-space data the record does not carry: x_k
+    // would be rebuilt without it, so the shift falls back to the full replay.
+    if (materials[rec.xkMaterialIdx].fuzzRoughPad.z != 0.0) return false;
     GiHit hK;
     hK.hit = true;
     hK.materialIdx = rec.xkMaterialIdx;
@@ -2308,6 +2351,10 @@ bool tryReconnectionShiftK3(SurfaceHit primary, PathReservoir neighbor, float ad
     hK.uv = rec.xkUv;
     hK.tangent = rec.xkTangent;
     hK.dist = 0.0;
+    // The record carries no object-space data: a material whose maps project would resolve NaN
+    // below, so it takes the full replay shift instead (the guard above).
+    hK.objectPosition = asfloat(0x7FC00000u).xxx;
+    hK.objectNormal = asfloat(0x7FC00000u).xxx;
     const float3 toXk = rec.xkPos - surf2.position;
         const float distXk = max(length(toXk), 1.0e-6);
         // Paper: "Shift invertibility is checked when connecting from y_{k-1} to x_k." The
@@ -2453,6 +2500,9 @@ bool tryForcedNEEReconnection(SurfaceHit primary, PathReservoir neighbor, float 
     }
 
     // Rebuild x_k's surface.
+    // A material that projects its maps needs the object-space data the record does not carry: x_k
+    // would be rebuilt without it, so the shift falls back to the full replay.
+    if (materials[rec.xkMaterialIdx].fuzzRoughPad.z != 0.0) return false;
     GiHit hK;
     hK.hit = true;
     hK.materialIdx = rec.xkMaterialIdx;
@@ -2462,6 +2512,10 @@ bool tryForcedNEEReconnection(SurfaceHit primary, PathReservoir neighbor, float 
     hK.uv = rec.xkUv;
     hK.tangent = rec.xkTangent;
     hK.dist = 0.0;
+    // The record carries no object-space data: a material whose maps project would resolve NaN
+    // below, so it takes the full replay shift instead (the guard above).
+    hK.objectPosition = asfloat(0x7FC00000u).xxx;
+    hK.objectNormal = asfloat(0x7FC00000u).xxx;
     const float3 toXk = rec.xkPos - primary.position;
     const float distXk = max(length(toXk), 1.0e-6);
     const float3 wp = toXk / distXk;
