@@ -460,11 +460,14 @@ the material is evaluated on the rasterized primary:
 ### Color pipeline
 
 Scenes are rendered scene-referred in the working color space the scene selects
-(`working_color_space`, linear Rec.2020 or linear Rec.709). Exposure follows EV100 (`ev100`), the
+(`working_color_space`: linear Rec.2020, linear Rec.709 or linear AP1, named by the library's
+`lin_rec2020_scene`, `lin_rec709_scene` and `lin_ap1_scene` tokens). Exposure follows EV100 (`ev100`), the
 environment map is scaled by `environment_unit_nits`. Its `environment_rotation` quaternion (xyzw)
 rotates map-local directions into world space: sky/radiance/PDF lookups use the inverse and CDF
-samples use the forward rotation. Tone mapping (AgX, ACES, Reinhard, Hable) and display output (SDR, HDR10, scRGB) are shared Harmonia stages; see
-[Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#scope). A capture writes the scene-referred EXR, which is not tone-mapped,
+samples use the forward rotation. Tone mapping and display output are shared Harmonia stages; the
+tone mappers and the display outputs are listed once in
+[Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#scene-output-and-resolution).
+A capture writes the scene-referred EXR, which is not tone-mapped,
 and a PNG produced by the same tone mapping stage the window uses.
 
 ---
