@@ -91,8 +91,8 @@ build/theia.exe --scene cornell_classic --output out.exr --offscreen-frames 256 
 The parity budget is 320×240, a Hyperion reference at 256 samples per pixel and 256 Theia frames
 (`--offscreen-frames 256`), over the 15 scenes in `Harmonia/tools/validation_manifest.toml`. The
 limits (`mean_diff` ≤ 120, `rel_mse` ≤ 250, SSIM ≥ 0.6, `lum_hist_corr` ≥ 0.8, never loosened) and
-scripts are Harmonia's ([README](../Harmonia/README.md#parity-methodology),
-[tools](../Harmonia/tools/README.md)). A parity reference must be clean: Hyperion at 256 spp
+scripts are Harmonia's ([README](https://github.com/McNopper/Harmonia/blob/main/README.md#parity-methodology),
+[tools](https://github.com/McNopper/Harmonia/blob/main/tools/README.md)). A parity reference must be clean: Hyperion at 256 spp
 EXR, never a low-spp reference. Harmonia's `check_vulkan_validation` default gate = 60 runs
 (15 scenes × 2 renderers × plain+glare). Cycles references need Blender 5.4 Alpha+; `hyp4` is not run on
 v1.2.3 yet. The gallery in `screenshots/` is 1280×720 at 256 frames, validation on (36 README

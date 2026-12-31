@@ -22,8 +22,8 @@ the shared Harmonia estimator and BSDF wherever both renderers benefit, and per 
 they genuinely diverge. Theia converges to Hyperion, the unbiased reference: a capture approaches
 the Hyperion image as its frame count grows. The parity comparison (metrics, thresholds, scripts and
 which metric catches which failure) belongs to Harmonia:
-[README.md](../Harmonia/README.md#parity-methodology) and
-[PLAN.md, section 7](../Harmonia/PLAN.md#7-parity-methodology).
+[README.md](https://github.com/McNopper/Harmonia/blob/main/README.md#parity-methodology) and
+[PLAN.md, section 7](https://github.com/McNopper/Harmonia/blob/main/PLAN.md#7-parity-methodology).
 
 ## At a glance
 

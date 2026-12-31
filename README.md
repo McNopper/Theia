@@ -167,7 +167,7 @@ Everything in the middle column is a presentation aid whose effect does not shri
 samples, so none of it is allowed on the converging path. Bright speckle in a capture is the true
 variance of the estimator, not a defect. `--no-postfx` gives the interactive window the capture
 identity (denoiser, lens glare and TAA off). The shared denoiser and presentation contract are
-described in [Harmonia's README](../Harmonia/README.md#presentation-stages-and-the-two-tier-output-contract).
+described in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#presentation-stages-and-the-two-tier-output-contract).
 
 ### Frame pipeline
 
@@ -403,7 +403,7 @@ Theia uses OpenPBR Surface 1.1.2 (Academy Software Foundation) through the share
 (`evalBSDF`/`pdfBSDF`/`sampleBSDF` in `Harmonia/shaders/bsdf.slang`, primitives in
 `Harmonia/shaders/bsdf_shared.slang`). The layer stack (base, specular, coat, fuzz, emission,
 thin film, transmission, subsurface) and the volumetric subsurface and transmission walk are described in
-[Harmonia's README](../Harmonia/README.md#material-model--openpbr-surface-v112). Theia adds only how
+[Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#material-model--openpbr-surface-v112). Theia adds only how
 the material is evaluated on the rasterized primary:
 
 - `geometry_opacity` is a presence weight α. The rasterizer discards a fragment with probability
@@ -429,7 +429,7 @@ Scenes are rendered scene-referred in the working color space the scene selects
 environment map is scaled by `environment_unit_nits`. Its `environment_rotation` quaternion (xyzw)
 rotates map-local directions into world space: sky/radiance/PDF lookups use the inverse and CDF
 samples use the forward rotation. Tone mapping (AgX, ACES, Reinhard, Hable) and display output (SDR, HDR10, scRGB) are shared Harmonia stages; see
-[Harmonia's README](../Harmonia/README.md#scope). A capture writes the scene-referred EXR, which is not tone-mapped,
+[Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#scope). A capture writes the scene-referred EXR, which is not tone-mapped,
 and a PNG produced by the same tone mapping stage the window uses.
 
 ---
@@ -464,7 +464,7 @@ VMA header), CMake 3.28+, Ninja, vcpkg (tomlplusplus, OpenImageIO, meshoptimizer
 in a Visual Studio command prompt or g++ on Linux. The GPU needs Vulkan 1.4, hardware ray tracing
 and mesh shaders: `VK_EXT_mesh_shader` is required, `VK_EXT_device_generated_commands` is optional.
 The features and extensions the device needs are listed in
-[Harmonia's README](../Harmonia/README.md#device-layer).
+[Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#device-layer).
 
 ```powershell
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
@@ -479,7 +479,7 @@ The same configure, build and test steps exist as presets: `cmake --preset win`,
 On Linux, configure with `-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++` and run the tests with
 `ctest --test-dir build`. The Linux SDK does not contain SDL3; the distribution package is linked
 into the SDK directory. The recipe is in
-[Harmonia's README](../Harmonia/README.md#linux). macOS is not supported.
+[Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#linux). macOS is not supported.
 
 To develop against working copies of the sibling repositories instead of the pinned release tags,
 add `-DFETCHCONTENT_SOURCE_DIR_AETHER=<path>` and `-DFETCHCONTENT_SOURCE_DIR_HARMONIA=<path>` to the
@@ -572,13 +572,13 @@ difference ≤ 120 (in 1/255 units), relative MSE ≤ 250, SSIM ≥ 0.6 and lumi
 correlation ≥ 0.8. The thresholds belong to this budget and are recalibrated when it changes. The
 method and the scripts (`Harmonia/tools/compare_renders.py`,
 `Harmonia/tools/render_and_validate.py`, `Harmonia/tools/check_vulkan_validation.py`) are described
-in [Harmonia's README](../Harmonia/README.md#parity-methodology) and
-[Harmonia's tools/README.md](../Harmonia/tools/README.md); the measured values behind the
-thresholds are in [Harmonia's PLAN.md](../Harmonia/PLAN.md#7-parity-methodology).
+in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#parity-methodology) and
+[Harmonia's tools/README.md](https://github.com/McNopper/Harmonia/blob/main/tools/README.md); the measured values behind the
+thresholds are in [Harmonia's PLAN.md](https://github.com/McNopper/Harmonia/blob/main/PLAN.md#7-parity-methodology).
 
 A reference must be clean: render Hyperion at high sample counts (`hyperion --spp 256`). A
 low-sample reference is noisy and inflates the difference; see
-[Aether's AGENTS.md](../Aether/AGENTS.md#render-presets--sample-counts-the-low-spp-reference-trap).
+[Aether's AGENTS.md](https://github.com/McNopper/Aether/blob/main/AGENTS.md#render-presets--sample-counts-the-low-spp-reference-trap).
 
 Hyperion's Vulkan validation script (`Harmonia/tools/check_vulkan_validation.py`) has a default gate
 of **60 runs** (15 manifest scenes × 2 renderers × plain and `--glare`), checking both Vulkan
@@ -615,7 +615,7 @@ machine that must stay responsive to other applications while a batch capture ru
 `HARMONIA_GPU_THROTTLE_PROFILE=courteous` (low Vulkan global queue priority, low per-queue priority,
 WDDM below-normal GPU process priority, and a `80%` duty-cycle target; `HARMONIA_THROTTLE_DUTY_PCT`
 adjusts the duty cycle, `server` stays full speed). See [Running](#running) and
-[Harmonia's README](../Harmonia/README.md#environment-variables).
+[Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables).
 
 ---
 
@@ -651,7 +651,7 @@ An unknown argument is an error (exit code 2).
 ### Shared flags Theia relies on
 
 The remaining flags are parsed by Harmonia's `CliParser`. The complete list, including the
-`--denoiser-*` options, is in [Harmonia's README](../Harmonia/README.md#command-line-flags).
+`--denoiser-*` options, is in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#command-line-flags).
 The ones that matter for Theia:
 
 | Flag | Default in Theia | Meaning in Theia |
@@ -664,9 +664,9 @@ The ones that matter for Theia:
 | `--sequence-frames <N>`, `--frame <n>`, `--capture-every-ms <f>`, `--start-seconds <f>` | off, `0`, –, – | Animation sequences and time-based captures |
 | `--rng-seed <n>` | `305419896` (`0x12345678`) | Base seed of the stochastic stages. Same seed, binary, scene, frame count and resolution repeat `cornell_classic` pixel for pixel; some scenes repeat only within a small Monte-Carlo envelope, and a local stress-test scene does not repeat pixel for pixel ([Known limitations](#known-limitations)) |
 | `--no-postfx` | off | Denoiser, lens glare and TAA off in the window, and the glare in a capture |
-| `--glare <f>`, `--glare-threshold <f>` | `0`, `1.0` | Lens glare, a presentation stage of Harmonia ([Harmonia's README](../Harmonia/README.md#lens-glare)). It is in the PNG of a capture and never in its EXR |
+| `--glare <f>`, `--glare-threshold <f>` | `0`, `1.0` | Lens glare, a presentation stage of Harmonia ([Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#lens-glare)). It is in the PNG of a capture and never in its EXR |
 | `--validation` / `--no-validation` | on | Vulkan validation layers (`VK_LAYER_KHRONOS_validation`). On by default; `--no-validation` is an interactive-only opt-out, never used in tests, captures or gates. A VUID is a defect to fix |
-| `--aov` | off | Opt-in light-path AOV second dispatch (`shaders/gi_aov.comp.slang` `aovMain`): writes `<stem>_aov.exr` on an EXR capture (`Combined` + 8 buckets). Decomposes the AOV walk's own shared-estimator path trace, not the production ReSTIR terms or raster base ([Harmonia AOV design](../Harmonia/LIGHT_PATH_AOV_DESIGN.md)) |
+| `--aov` | off | Opt-in light-path AOV second dispatch (`shaders/gi_aov.comp.slang` `aovMain`): writes `<stem>_aov.exr` on an EXR capture (`Combined` + 8 buckets). Decomposes the AOV walk's own shared-estimator path trace, not the production ReSTIR terms or raster base ([Harmonia AOV design](https://github.com/McNopper/Harmonia/blob/main/LIGHT_PATH_AOV_DESIGN.md)) |
 | `--indirect-ambient <f>` | `0.0` | Accepted by the shared parser and forwarded to the forward pass's push constants; no Theia shader reads it, so it does not change the image |
 | `--deterministic-replay`, `--rng-debug` | off | Accepted by the shared parser; no Theia shader reads the flags they set |
 
@@ -712,13 +712,13 @@ exactly the value `1`; every other value keeps the feature off.
 | `THEIA_PASS_TIMING=1` | unset | Log the GPU time of the GI, motion-vector and TAA passes once per frame, for example `timing: gi 4.32 ms \| motion 0.10 ms \| taa 0.62 ms` |
 | `THEIA_FAULT_STAGE_ISOLATION=1` | unset | Offscreen, non-SMS async-capture fault localization: submit and observe initial graphics, GI emit, indirect replay, GI combine, motion and final graphics separately. Log 64-bit GPU timestamp intervals, finite host waits, frame/slot/queue/signal identities and total frame wall time. Query timeout/unavailability is pending, not a TDR diagnosis. This diagnostic changes scheduling and is not a production performance or parity mode |
 | `HARMONIA_FRAME_TIMING=1` (a switch of the shared library) | unset | With `--output`: wait for each accumulation frame and log its render time (`frame_timing_ms:<i>:<ms>`); Theia adds `camera_timing_ms:<ms>` for extracting a node-bound camera's pose from the evaluated scene and `tick_timing_ms: stamp <ms> \| tlas <ms>` for evaluating and stamping the instances, then synchronizing their transform/bounds buffers and updating the acceleration structure |
-| `HARMONIA_TEXTURE_MIP_CHAIN` (shared library) | capture: level-0-only, interactive: full chain | Material-texture mip policy (`1`/`on` full chain, `0`/`off` level 0 only). `--output` captures disable material LOD and only sample LOD 0, so they skip storing unused mip levels (~25 % texture memory saved; mip 0 and pixels unchanged). Set `1` when forcing `THEIA_MATERIAL_LOD=1` in a capture. Non-crash budget guards `HARMONIA_FAIL_OVER_BUDGET=1` and `HARMONIA_MAX_DEVICE_MEMORY_MIB` are documented in [Harmonia's README](../Harmonia/README.md#environment-variables) |
+| `HARMONIA_TEXTURE_MIP_CHAIN` (shared library) | capture: level-0-only, interactive: full chain | Material-texture mip policy (`1`/`on` full chain, `0`/`off` level 0 only). `--output` captures disable material LOD and only sample LOD 0, so they skip storing unused mip levels (~25 % texture memory saved; mip 0 and pixels unchanged). Set `1` when forcing `THEIA_MATERIAL_LOD=1` in a capture. Non-crash budget guards `HARMONIA_FAIL_OVER_BUDGET=1` and `HARMONIA_MAX_DEVICE_MEMORY_MIB` are documented in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables) |
 | `THEIA_STATIC_HOST_MESH_DATA` | `release` (default) | Static CPU vertex/index host arrays (`MeshData`) are released after scene build (meshlets, emissive inventory, BLAS/TLAS already built; bounds cached so `objectAabb()` is unchanged), cutting host RAM/commit pressure by hundreds of MiB on heavy scenes. Dynamic (skinned/morphed) meshes always keep host arrays for deform/refit. Set `0` or `keep` to retain static host arrays for debugging/inspection. Never changes GPU buffers or images |
-| `HARMONIA_GPU_THROTTLE_PROFILE` (shared library) | `server` (full speed) | Set `courteous` or `desktop` on a desktop machine so renders yield GPU scheduling and give other apps idle time: low Vulkan 1.4 global queue priority (probed, with fallback), low per-queue priority, WDDM below-normal GPU process class on Windows, and `80%` duty-cycle captures. Individual overrides: `HARMONIA_GPU_LOW_PRIORITY=0\|1`, `HARMONIA_THROTTLE_DUTY_PCT=1..100` (`100` = no sleeps), `HARMONIA_THROTTLE_MAX_SLEEP_MS` (default `100`). Never changes pixels or frame indices; details in [Harmonia's README](../Harmonia/README.md#environment-variables) |
+| `HARMONIA_GPU_THROTTLE_PROFILE` (shared library) | `server` (full speed) | Set `courteous` or `desktop` on a desktop machine so renders yield GPU scheduling and give other apps idle time: low Vulkan 1.4 global queue priority (probed, with fallback), low per-queue priority, WDDM below-normal GPU process class on Windows, and `80%` duty-cycle captures. Individual overrides: `HARMONIA_GPU_LOW_PRIORITY=0\|1`, `HARMONIA_THROTTLE_DUTY_PCT=1..100` (`100` = no sleeps), `HARMONIA_THROTTLE_MAX_SLEEP_MS` (default `100`). Never changes pixels or frame indices; details in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables) |
 
 The toggles of the shared library that Theia runs with — the pipeline binary cache
 (`HARMONIA_PIPELINE_BINARY_CACHE`), frame timing and present-timing telemetry — are documented in
-[Harmonia's README](../Harmonia/README.md#environment-variables).
+[Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables).
 
 ### Captures
 
@@ -740,7 +740,7 @@ The toggles of the shared library that Theia runs with — the pipeline binary c
 - Lens glare: with `--glare <f>` above zero the PNG of every captured frame carries the glare of
   Harmonia's stage, and the EXR does not. The threshold is a luminance of the exposed frame: choose
   it from the frame's values, not from the flag's default (see
-  [Harmonia's README](../Harmonia/README.md#lens-glare)).
+  [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#lens-glare)).
 - The capture lowers its own CPU priority for its duration so that the desktop stays usable.
 
 ---
@@ -749,7 +749,7 @@ The toggles of the shared library that Theia runs with — the pipeline binary c
 
 Theia loads every scene of the Aether asset collection, the same scenes Hyperion renders. The file
 format (`.scene.toml`, `.materials.toml`, OBJ geometry, TOML presets) is described in
-[Aether's README](../Aether/README.md#file-format-reference); materials carry `model = "openpbr"`.
+[Aether's README](https://github.com/McNopper/Aether/blob/main/README.md#file-format-reference); materials carry `model = "openpbr"`.
 Theia has one requirement of its own: a scene must contain a camera placement, that is a `[camera]`
 table with `translate` and a rotation, inline or through a preset that provides both. Harmonia's
 scene loader rejects a scene without one; a preset that only sets `vertical_field_of_view` or
@@ -848,11 +848,11 @@ The open items and the measured baselines are listed in [PLAN.md](PLAN.md).
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The detailed design and the module contract: the layers, modules, the frame, the GPU scene, the host wiring and the machine-checked include contract |
 | [tools/README.md](tools/README.md) | Every tool in `tools/`: purpose, call, output, exit codes |
 | [RELEASE_NOTES.md](RELEASE_NOTES.md) | Notes of the recent releases |
-| [Harmonia README](../Harmonia/README.md) | Command-line flags, scene loading, the material model, the shared shaders, the denoiser and the two-tier output contract, the device layer and the pipeline binary cache, the parity methodology |
-| [Harmonia tools](../Harmonia/tools/README.md) | The parity, validation and source-checking tools |
-| [Harmonia PLAN.md](../Harmonia/PLAN.md) | The estimator roadmap and the measured parity method (section 7) |
-| [Aether README](../Aether/README.md) | The scene, material and preset file formats |
-| [Aether AGENTS.md](../Aether/AGENTS.md) | The asset tree and render presets |
+| [Harmonia README](https://github.com/McNopper/Harmonia/blob/main/README.md) | Command-line flags, scene loading, the material model, the shared shaders, the denoiser and the two-tier output contract, the device layer and the pipeline binary cache, the parity methodology |
+| [Harmonia tools](https://github.com/McNopper/Harmonia/blob/main/tools/README.md) | The parity, validation and source-checking tools |
+| [Harmonia PLAN.md](https://github.com/McNopper/Harmonia/blob/main/PLAN.md) | The estimator roadmap and the measured parity method (section 7) |
+| [Aether README](https://github.com/McNopper/Aether/blob/main/README.md) | The scene, material and preset file formats |
+| [Aether AGENTS.md](https://github.com/McNopper/Aether/blob/main/AGENTS.md) | The asset tree and render presets |
 
 ## Dependencies
 
@@ -869,10 +869,13 @@ The open items and the measured baselines are listed in [PLAN.md](PLAN.md).
 | [OpenImageIO](https://openimageio.readthedocs.io/) | Image I/O: PNG/JPEG/EXR load and save (via Harmonia; stb and OpenEXR are transitive dependencies) |
 | [Slang](https://shader-slang.com/) | Shader compilation (Slang → SPIR-V) |
 
+The `version` in `vcpkg.json` is the manifest's own version, not the project version; it is
+not kept in step with `project(... VERSION)`.
+
 ## References
 
 The BSDF, volumetric, color-science and denoising references are listed in
-[Harmonia's README](../Harmonia/README.md#references), the shared implementation. Below are the
+[Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#references), the shared implementation. Below are the
 references specific to a real-time renderer.
 
 ### Real-time rendering and GPU-driven
