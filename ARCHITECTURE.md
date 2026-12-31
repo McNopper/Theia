@@ -232,6 +232,21 @@ flowchart TB
   manifold sampling, the pass is submitted to that queue in `onBeforeSceneStages()` and overlaps
   the next frame's raster work; a frame with manifold sampling uses the single-queue path because
   its work spans several batches.
+- **Light-path AOV dispatch (opt-in, `--aov`).** With `GiPass::Config::aov` set, `GiPass::initialize`
+  creates a second compute pipeline from `gi.comp.aovMain.spv` (`src/theia/gi/GiPassAov.cpp`) and
+  `GiPass::record` dispatches it once per frame at the end of the record, after the production
+  kernels and the manifold-sampling batches; without the flag there is no buffer, no pipeline and
+  no dispatch. `CMakeLists.txt` compiles the module with its own custom command from
+  `shaders/gi.comp.slang` and `shaders/gi_aov.comp.slang` together as one module (entry `aovMain`),
+  so the production kernel's compile inputs stay untouched; `shaders/gi_aov.comp.slang` declares no
+  push-constant block of its own and shares the one of `shaders/gi.comp.slang`. The buckets live in
+  a host-visible buffer (8 × `float4` per pixel, `VMA_MEMORY_USAGE_GPU_TO_CPU`) on their own
+  descriptor set (`[[vk::binding(0, 1)]]`); the AOV pipeline layout is the production set 0 plus
+  that set, and the production set-0 layout stays at 36 bindings. Both shapes are kept because the
+  driver's pipeline JIT is sensitive to a change of the kernel's codegen or of the set-0 layout
+  ([PLAN.md](PLAN.md#known-limitations)). A capture reads the buckets through
+  `IRenderer::aovBuckets()` in Harmonia's `AppOffscreen` and writes `<stem>_aov.exr` with
+  `saveExrAov`. What the walk computes is in [README: Light-path AOV](README.md#light-path-aov).
 - **Post passes.** Motion vectors and TAA are recorded in `Application::onSceneFrameReady()`,
   after the GI pass and all of its continuation batches, because both read the HDR image the GI
   pass writes.
