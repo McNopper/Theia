@@ -164,11 +164,7 @@ Decided and closed:
    A capture therefore cannot be described as converged to Hyperion for this scene. Continue
    with same-estimator convergence, then isolate reuse-policy error and any persistent primary
    visibility/camera difference. No threshold change or hidden denoiser is an acceptable fix.
-8. The forward raster shading applies fewer maps than the GI pass. It reads the base colour, normal,
-   ORM, opacity, weight, colour and emission maps and the two per-input maps, and honours an authored
-   `geometry_normal` and `geometry_tangent`. The coat normal, tangent and coat tangent maps and the authored
-   coat vectors are applied by the GI pass and by Hyperion only; no scene in the repositories authors them.
-9. Driver pipeline JIT is sensitive to semantically-neutral perturbations of the GI kernel's
+8. Driver pipeline JIT is sensitive to semantically-neutral perturbations of the GI kernel's
    codegen and set-0 descriptor layout (historical symptom on 2026-12-17: pipeline creation
    appearing to hang; the 2026-12-18 bisection below measured slow JIT of ~301 s rather than a
    true deadlock). **The light-path AOV itself has landed via the second-dispatch design** and

@@ -557,7 +557,7 @@ definition, never from the working directory.
 ```powershell
 cd build
 ctest --output-on-failure      # module suite and analysis tests (runs the 15 long tests too!)
-ctest -E "FrameFixture" --output-on-failure   # non-long selection (107 or 108 entries; see below)
+ctest -E "FrameFixture" --output-on-failure   # non-long selection (109 or 110 entries; see below)
 ctest -R "FrameFixture" --output-on-failure   # on demand only: the 15 long SMS/GI tests
 ctest -LE analysis              # module suite only (excludes label analysis)
 ```
@@ -572,10 +572,12 @@ lines of `CMakeLists.txt`). The module binary registers **119 gtest entries = 10
 non-`FrameFixture` + 15 `FrameFixture`**; the 5 AOV contract tests of
 `tests/module/test_light_path_aov.cpp` are among the 104, and the sixth AOV test,
 `SmsAovFrameFixture.*`, is one of the 15 long ones. `CMakeLists.txt` adds the check entries with
-the label `analysis`: `test_tidy`, `test_arch` and `test_docs_refs` in every checkout (their
-engines are vendored in `tools/`), and `test_dead` only where the sibling repositories exist next
-to this one. The non-long selection `ctest -E "FrameFixture"` is therefore **107 entries without
-`test_dead` and 108 with it**, out of 122 or 123 registered; `ctest -N` lists a build exactly.
+the label `analysis`: `test_tidy`, `test_arch`, `test_docs_refs` and `test_mermaid` in every checkout
+(their engines and the Mermaid install are vendored in `tools/`), and `test_dead` only where the
+sibling repositories exist next to this one. The non-long selection `ctest -E "FrameFixture"` is
+therefore **109 entries without `test_dead` and 110 with it** (104 gtest entries plus 5 or 6
+analysis entries, counted on 2026-12-31 from the discovery file and `build/CTestTestfile.cmake`);
+`ctest -N` lists a build exactly.
 The v1.3.0-pre-alpha release run passed the non-long selection with 0 failed and 0 skipped
 ([RELEASE_NOTES.md](RELEASE_NOTES.md)). OpenPBR BSDF conformance runs on GPU in Harmonia's
 real-shader suites.
