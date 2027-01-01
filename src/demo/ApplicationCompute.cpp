@@ -334,12 +334,13 @@ void Application::submitAsyncCompute(VkCommandBuffer cmd,
     m_prevViewProjValid = true;
 }
 
-// Camera placement for a freshly loaded scene. The vfov and ev100 fallbacks are
-// Hyperion-parity (kCornellVfovDeg = 39.1f and the shared PhysicalCamera{} default):
-// a `[camera] reference = "presets/..."` that does not resolve must land on the SAME
-// value Hyperion picks, or the two engines render behind different lenses/exposures
-// (COMPLEX_CASE emitter row 31 vs 43; 50x exposure divergence). Split out of onSceneLoaded so
-// Application.cpp stays under the 1000-line architecture gate.
+// Camera placement for a freshly loaded scene. The vfov and ev100 defaults are
+// Hyperion-parity (kCornellVfovDeg = 39.1f and the shared PhysicalCamera{} default) for a
+// placement that omits them; a scene without a camera placement, or whose camera
+// `reference` resolves in neither the scene directory nor the assets directory, is refused
+// by SceneLoader before this runs (it used to fall back silently: COMPLEX_CASE emitter row
+// 31 vs 43 diverged 50x in exposure). Split out of onSceneLoaded so Application.cpp stays
+// under the 1000-line architecture gate.
 bool Application::applySceneCamera(const harmonia::scene::SceneLoader::SceneConfig& sceneConfig) {
     const auto params = harmonia::renderer::CameraAssembly::fromSceneConfig(
         sceneConfig, static_cast<float>(swapchain().extent().width) / static_cast<float>(swapchain().extent().height));
