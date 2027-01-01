@@ -13,10 +13,20 @@
         "CMAKE_CXX_COMPILER": "clang-cl"
       },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "win-shared",
+      "displayName": "Windows, shared machine (Ninja + clang-cl + vcpkg, at most 8 compile jobs and 2 link jobs)",
+      "inherits": "win",
+      "cacheVariables": {
+        "CMAKE_JOB_POOLS": "compile=8;link=2",
+        "CMAKE_JOB_POOL_COMPILE": "compile"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "win", "configurePreset": "win" }
+    { "name": "win", "configurePreset": "win" },
+    { "name": "win-shared", "configurePreset": "win-shared" }
   ],
   "testPresets": [
     {

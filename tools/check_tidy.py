@@ -15,6 +15,12 @@ per-check summary.
 
 Exit 0 = clean, 1 = error-category findings, 77 = toolchain/DB missing
 (ctest SKIP). Run:  python tools/check_tidy.py [--db PATH] [--jobs N]
+
+Parallelism: an explicit --jobs N runs N clang-tidy processes. Without it the default is
+min(cpu_count - 2, HARMONIA_CPU_THREADS): the family's CPU headroom cap
+(max(1, min(logical CPUs / 2, 8)), or the whole-number value of HARMONIA_CPU_THREADS
+between 1 and 1024), so this lane leaves half of a shared machine to other work. A value
+that is not valid keeps the default.
 """
 
 import concurrent.futures
@@ -30,6 +36,23 @@ VSWHERE = r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe
 TIDY_FALLBACK = r"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\Llvm\x64\bin\clang-tidy.exe"
 DEFAULT_DB = os.path.join(REPO, "build", "compile_commands.json")
 DEFAULT_LOG = os.path.join(REPO, "build", "clang_tidy.log")
+
+# The family's CPU headroom cap (Harmonia core/HostThreads.hpp): half of the machine, at
+# most eight threads; HARMONIA_CPU_THREADS overrides it with a whole number in [1, 1024].
+HOST_THREADS_CAP = 8
+HOST_THREADS_MIN = 1
+HOST_THREADS_MAX = 1024
+
+
+def host_thread_cap():
+    """The thread cap this lane runs under: HARMONIA_CPU_THREADS when it is a whole number
+    between HOST_THREADS_MIN and HOST_THREADS_MAX, else max(1, min(cpu_count // 2, 8))."""
+    raw = os.environ.get("HARMONIA_CPU_THREADS", "")
+    if raw.isascii() and raw.isdigit():
+        value = int(raw)
+        if HOST_THREADS_MIN <= value <= HOST_THREADS_MAX:
+            return value
+    return max(1, min((os.cpu_count() or 0) // 2, HOST_THREADS_CAP))
 
 ERROR_PREFIXES = ("clang-diagnostic-", "clang-analyzer-", "bugprone-")
 DIAG = re.compile(r"^(.+):(\d+):(\d+): (?:warning|error): (.+) \[([a-zA-Z0-9_.-]+)\]$",
@@ -92,7 +115,8 @@ def run_tu(tidy, tmp_dir, path):
 
 def main():
     db = DEFAULT_DB
-    jobs = max(4, (os.cpu_count() or 4) - 2)
+    # The default leaves half of the machine to other work; an explicit --jobs is taken as given.
+    jobs = min(max(4, (os.cpu_count() or 4) - 2), host_thread_cap())
     args = sys.argv[1:]
     while args:
         a = args.pop(0)

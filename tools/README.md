@@ -109,6 +109,10 @@ Output: findings are classified by the `WarningsAsErrors` list of `.clang-tidy`.
 `clang-analyzer-*` and `bugprone-*` findings are printed and fail the run; `modernize-*`,
 `performance-*` and `portability-*` findings are summarized by count and do not fail. The complete
 output per file goes to `build/clang_tidy.log`. `ctest` registers the script as `test_tidy`.
+Without `--jobs`, at most `min(CPU count minus 2, HARMONIA_CPU_THREADS)` processes run in parallel:
+the family's CPU headroom cap (half of the logical CPUs, at most 8; `HARMONIA_CPU_THREADS`
+overrides it with a whole number between 1 and 1024), so the lane leaves half of a shared
+machine to other work.
 
 Exit codes: 0 clean, 1 failing findings, 77 clang-tidy or the database missing.
 

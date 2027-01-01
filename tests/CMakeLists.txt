@@ -77,5 +77,7 @@ target_include_directories(theia_module_tests PRIVATE
 # single-config workload (~2900-3000 s measured scale). The default 1500 s budget is
 # therefore a scheduling bound below the family's legitimate runtime, not a test oracle:
 # the budget is set to 3600 s from the workload arithmetic (2x1449 s plus init margin).
-# Assertions and tolerances are unchanged.
-gtest_discover_tests(theia_module_tests PROPERTIES RUN_SERIAL TRUE TIMEOUT 3600)
+# Assertions and tolerances are unchanged. DISCOVERY_TIMEOUT 60: test discovery runs the
+# fresh executable once (a cold DLL load or a virus scan on its first start); the 5 s
+# default fails a build on a loaded machine.
+gtest_discover_tests(theia_module_tests DISCOVERY_TIMEOUT 60 PROPERTIES RUN_SERIAL TRUE TIMEOUT 3600)

@@ -539,7 +539,11 @@ cmake --build build
 ```
 
 The same configure, build and test steps exist as presets: `cmake --preset win`,
-`cmake --build --preset win`, `ctest --preset win`.
+`cmake --build --preset win`, `ctest --preset win`. The preset `win-shared` is `win` with a
+Ninja job pool of at most 8 compile jobs (`clang-cl` and `slangc`) and 2 link jobs, for a
+machine other people or agents build on: `cmake --preset win-shared`, then
+`cmake --build --preset win-shared` (the same `build` tree; the pools stay in its cache until
+`cmake --preset win -U CMAKE_JOB_POOLS -U CMAKE_JOB_POOL_COMPILE` removes them).
 
 On Linux, configure with `-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++` and run the tests with
 `ctest --test-dir build`. The Linux SDK does not contain SDL3; the distribution package is linked
@@ -619,7 +623,7 @@ with `RUN_SERIAL`.
 |---------|--------------|------------|
 | `python tools/check_arch.py` | Measures the include graph of `src/` against the contract in `ARCHITECTURE.md`: declared edges only, layer order, no cycles, no file of 1000 lines or more | 0 clean, 1 violations, 2 usage error, 77 skipped |
 | `python tools/check_dead.py --family ..` | Finds orphan headers, sources that are never compiled and FetchContent declarations that are never consumed; with `--family`, a header used by a sibling repository is not an orphan | 0 clean, 1 findings, 77 nothing scanned |
-| `python tools/check_tidy.py` | Runs clang-tidy over `build/compile_commands.json`; `clang-diagnostic-*`, `clang-analyzer-*` and `bugprone-*` findings fail, the rest are reported; the log is `build/clang_tidy.log` | 0 clean, 1 findings, 77 toolchain or database missing |
+| `python tools/check_tidy.py` | Runs clang-tidy over `build/compile_commands.json`; `clang-diagnostic-*`, `clang-analyzer-*` and `bugprone-*` findings fail, the rest are reported; the log is `build/clang_tidy.log`. Without `--jobs`, at most `min(cpu_count - 2, HARMONIA_CPU_THREADS)` processes run in parallel (half of the machine, at most 8), so the lane leaves a shared machine its other half | 0 clean, 1 findings, 77 toolchain or database missing |
 | `cmake --build build --target verify-full` | Build, unfiltered `ctest` (includes on-demand `FrameFixture` tests!), `format-check`, `cppcheck` and `tidy`; use `ctest -E "FrameFixture"` plus the check targets for the non-long selection | non-zero on any failure |
 | `python tools/coverage.py` | Builds an instrumented tree configured with `-DTHEIA_COVERAGE=ON`, runs the tests and prints the coverage report for `src/` | 0 report, 1 failure, 77 LLVM tools missing, 2 usage |
 
@@ -711,6 +715,17 @@ machine that must stay responsive to other applications while a batch capture ru
 WDDM below-normal GPU process priority, and a `80%` duty-cycle target; `HARMONIA_THROTTLE_DUTY_PCT`
 adjusts the duty cycle, `server` stays full speed). See [Running](#running) and
 [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables).
+
+On a machine another person, process or agent works on, set
+`HARMONIA_GPU_THROTTLE_PROFILE=shared`: the courteous values, the below-normal CPU class also
+for the interactive window, the device-memory budget guard everywhere (`always`), the
+foreign-pressure warning (`memory pressure:` lines that split the device-local usage into this
+process's own part and the other processes'), the thread cap of `HARMONIA_CPU_THREADS` and the
+host-commit warning, with every explicit variable winning over the profile. One INFO line at
+start-up names the profile and the source of every value. The rule above does not change: the
+profile makes one GPU job courteous, it does not make two fit. The profile and the advisories
+are documented in
+[Harmonia's README, Shared machine](https://github.com/McNopper/Harmonia/blob/main/README.md#shared-machine).
 
 ---
 
@@ -816,7 +831,7 @@ exactly the value `1`; every other value keeps the feature off.
 | `HARMONIA_FRAME_TIMING=1` (a switch of the shared library) | unset | With `--output`: wait for each accumulation frame and log its render time (`frame_timing_ms:<i>:<ms>`); Theia adds `camera_timing_ms:<ms>` for extracting a node-bound camera's pose from the evaluated scene and `tick_timing_ms: stamp <ms> \| tlas <ms>` for evaluating and stamping the instances, then synchronizing their transform/bounds buffers and updating the acceleration structure |
 | `HARMONIA_TEXTURE_MIP_CHAIN` (shared library) | capture: level-0-only, interactive: full chain | Material-texture mip policy (`1`/`on` full chain, `0`/`off` level 0 only). `--output` captures disable material LOD and only sample LOD 0, so they skip storing unused mip levels (~25 % texture memory saved; mip 0 and pixels unchanged). Set `1` when forcing `THEIA_MATERIAL_LOD=1` in a capture. Non-crash budget guards `HARMONIA_FAIL_OVER_BUDGET=1` and `HARMONIA_MAX_DEVICE_MEMORY_MIB` are documented in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables) |
 | `THEIA_STATIC_HOST_MESH_DATA` | `release` (default) | Static CPU vertex/index host arrays (`MeshData`) are released after scene build (meshlets, emissive inventory, BLAS/TLAS already built; bounds cached so `objectAabb()` is unchanged), cutting host RAM/commit pressure by hundreds of MiB on heavy scenes. Dynamic (skinned/morphed) meshes always keep host arrays for deform/refit. Set `0` or `keep` to retain static host arrays for debugging/inspection. Never changes GPU buffers or images |
-| `HARMONIA_GPU_THROTTLE_PROFILE` (shared library) | `server` (full speed) | Set `courteous` or `desktop` on a desktop machine so renders yield GPU scheduling and give other apps idle time: low Vulkan 1.4 global queue priority (probed, with fallback), low per-queue priority, WDDM below-normal GPU process class on Windows, and `80%` duty-cycle captures. Individual overrides: `HARMONIA_GPU_LOW_PRIORITY=0\|1`, `HARMONIA_THROTTLE_DUTY_PCT=1..100` (`100` = no sleeps), `HARMONIA_THROTTLE_MAX_SLEEP_MS` (default `100`). Never changes pixels or frame indices; details in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables) |
+| `HARMONIA_GPU_THROTTLE_PROFILE` (shared library) | `server` (full speed) | Set `courteous` or `desktop` on a desktop machine so renders yield GPU scheduling and give other apps idle time: low Vulkan 1.4 global queue priority (probed, with fallback), low per-queue priority, WDDM below-normal GPU process class on Windows, and `80%` duty-cycle captures. Set `shared` on a machine other agents work on: the same values plus the below-normal CPU class for the interactive window and the budget guard everywhere, every explicit variable winning over it ([Running on a shared machine](#running-on-a-shared-machine)). Individual overrides: `HARMONIA_GPU_LOW_PRIORITY=0\|1`, `HARMONIA_THROTTLE_DUTY_PCT=1..100` (`100` = no sleeps), `HARMONIA_THROTTLE_MAX_SLEEP_MS` (default `100`). Never changes pixels or frame indices; details in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables) |
 | `HARMONIA_SMS_FRAME_DEADLINE_S` | `60` | Bound of one manifold-sampling frame in seconds (a finite number between 1 and 86400; anything else keeps the default and is warned once): a queue that has not reached Ready by then fails the frame with its diagnostics dumped. It reaches `GiPass::Config::smsFrameDeadlineSeconds` through `smsFrameDeadlineSeconds()` in `src/theia/gi/GiPass.hpp` |
 | `HARMONIA_DRAIN_DEADLINE_S`, `HARMONIA_ONE_SHOT_TIMEOUT_S`, `HARMONIA_QUIESCE_TIMEOUT_S`, `HARMONIA_PIPELINE_CREATE_TIMEOUT_S` (shared library) | `60`, `60`, `60`, `1200` | The other bounded waits of a run, in seconds: the host's drain of a frame's continuation batches, every one-shot submission, the device-quiescence retry and one pipeline creation (the last with margin over a fresh `theia.gi` driver JIT of 512 s). Same parsing rule; details in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables) |
 | `HARMONIA_HOST_BUDGET_MIB`, `HARMONIA_HOST_COMMIT_FLOOR_MIB`, `HARMONIA_FAIL_OVER_HOST_BUDGET` (shared library) | `12288`, `2048`, off | The host-commit guard of a scene load: less available host commit than the budget is warned about (or refused with `=1`), under the floor the load is refused or stops, each with exit code 1, before a host allocation can throw. Details in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#memory-guards) |
