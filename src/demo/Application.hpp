@@ -67,7 +67,7 @@ class Application final : public harmonia::app::App,
     void setTaaEnabled(bool enabled) noexcept { m_useTaa = enabled; }
     // harmonia::app::IRenderer
     void record(VkCommandBuffer cmd, const harmonia::app::RenderTarget& target) noexcept override;
-    void onResize(VkExtent2D extent) noexcept override;
+    bool onResize(VkExtent2D extent) noexcept override;
     [[nodiscard]] VkPipelineStageFlags2 outputStageMask() const noexcept override {
         // Must name the *actual* final producer of the HDR write this frame.
         // GI compute writes final pixels when active; otherwise the forward graphics pass.

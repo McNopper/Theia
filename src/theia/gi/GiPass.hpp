@@ -13,6 +13,7 @@
 #include "harmonia/core/Buffer.hpp"
 #include "harmonia/core/CommandPool.hpp"
 #include "harmonia/core/DescriptorBufferWriter.hpp"
+#include "harmonia/core/EnvBounds.hpp"
 #include "harmonia/core/Image.hpp"
 #include "harmonia/core/VulkanHandle.hpp"
 #include "harmonia/pipeline/SmsPass.hpp"
@@ -73,7 +74,9 @@ class GiPass {
         /// GI-kernel codegen cliff - Theia/PLAN.md codegen-cliff entry) would otherwise hang
         /// the frame forever. A frame that exceeds this deadline is FAILED with the queue
         /// diagnostics dumped. Headroom: the heaviest measured frame is ~2 s (SMS fixtures,
-        /// >512 continuations); 60 s is ~30x that and hundreds of times a normal frame.
+        /// >512 continuations); the default of 60 s is ~30x that and hundreds of times a
+        /// normal frame. The application sets it from smsFrameDeadlineSeconds()
+        /// (HARMONIA_SMS_FRAME_DEADLINE_S); a test sets its own.
         double smsFrameDeadlineSeconds = 60.0;
         /// LIGHT_PATH_AOV_DESIGN.md (Theia): create the diagnostic AOV second dispatch
         /// (`gi.comp.aovMain.spv`), allocate the bucket buffer and dispatch it each frame.
@@ -427,6 +430,15 @@ class GiPass {
 
     VkImageView m_boundMotionVectorView = VK_NULL_HANDLE;
 };
+
+/// The SMS frame deadline of a pass the application creates:
+/// GiPass::Config::smsFrameDeadlineSeconds (60 s) unless HARMONIA_SMS_FRAME_DEADLINE_S
+/// overrides it. Read once per process.
+HARMONIA_CORE_ENV_ONCE(double,
+                       smsFrameDeadlineSeconds,
+                       harmonia::core::envSeconds("HARMONIA_SMS_FRAME_DEADLINE_S",
+                                                  GiPass::Config{}.smsFrameDeadlineSeconds),
+                       GiPass::Config{}.smsFrameDeadlineSeconds)
 
 } // namespace theia
 #endif // THEIA_RENDERER_GIPASS_HPP

@@ -367,7 +367,13 @@ Manifold sampling runs only on scenes that have emissive triangles and a `max_de
 `--sms-mode local` (the default) evaluates one independent receiver chain per pixel; `reuse` adds a
 temporal merge and spatial reservoir reuse and is experimental. The work runs in resumable batches
 on the graphics queue; the host drains the batches and waits for completion before it accumulates,
-and never accumulates an unfinished estimate.
+and never accumulates an unfinished estimate. The completion is bounded: a queue that has not
+reached Ready after `HARMONIA_SMS_FRAME_DEADLINE_S` (default 60 s, about thirty times the heaviest
+measured frame) fails the frame with its diagnostics dumped, and the host's drain of the batches
+fails it at `HARMONIA_DRAIN_DEADLINE_S` (default 60 s) at the latest; both end the run with exit
+code 1 instead of submitting batches forever. A failed vertex deformation or TLAS update of an
+animated frame is latched and fails that frame the same way: no frame is ever recorded against a
+stale acceleration structure.
 
 ### Light-path AOV
 
@@ -557,7 +563,7 @@ definition, never from the working directory.
 ```powershell
 cd build
 ctest --output-on-failure      # module suite and analysis tests (runs the 15 long tests too!)
-ctest -E "FrameFixture" --output-on-failure   # non-long selection (109 or 110 entries; see below)
+ctest -E "FrameFixture" --output-on-failure   # non-long selection (110 or 111 entries; see below)
 ctest -R "FrameFixture" --output-on-failure   # on demand only: the 15 long SMS/GI tests
 ctest -LE analysis              # module suite only (excludes label analysis)
 ```
@@ -567,16 +573,16 @@ gate**: never run for releases or default verification, only when investigating 
 explicit owner request, with validation layers on to completion.
 
 What `ctest` registers depends on the checkout, so the counts are given with their rule (counted
-on 2026-12-31 from the newest `build/tests/theia_module_tests_*_tests.cmake` and the `add_test`
-lines of `CMakeLists.txt`). The module binary registers **119 gtest entries = 104
+on 2027-01-01 from the newest `build/tests/theia_module_tests_*_tests.cmake` and the `add_test`
+lines of `CMakeLists.txt`). The module binary registers **120 gtest entries = 105
 non-`FrameFixture` + 15 `FrameFixture`**; the 5 AOV contract tests of
-`tests/module/test_light_path_aov.cpp` are among the 104, and the sixth AOV test,
+`tests/module/test_light_path_aov.cpp` are among the 105, and the sixth AOV test,
 `SmsAovFrameFixture.*`, is one of the 15 long ones. `CMakeLists.txt` adds the check entries with
 the label `analysis`: `test_tidy`, `test_arch`, `test_docs_refs` and `test_mermaid` in every checkout
 (their engines and the Mermaid install are vendored in `tools/`), and `test_dead` only where the
 sibling repositories exist next to this one. The non-long selection `ctest -E "FrameFixture"` is
-therefore **109 entries without `test_dead` and 110 with it** (104 gtest entries plus 5 or 6
-analysis entries, counted on 2026-12-31 from the discovery file and `build/CTestTestfile.cmake`);
+therefore **110 entries without `test_dead` and 111 with it** (105 gtest entries plus 5 or 6
+analysis entries, counted on 2027-01-01 from the discovery file and `build/CTestTestfile.cmake`);
 `ctest -N` lists a build exactly.
 The v1.3.0-pre-alpha release run passed the non-long selection with 0 failed and 0 skipped
 ([RELEASE_NOTES.md](RELEASE_NOTES.md)). OpenPBR BSDF conformance runs on GPU in Harmonia's
@@ -737,6 +743,13 @@ These flags are read in `src/demo/main.cpp`.
 
 An unknown argument is an error (exit code 2).
 
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | The capture was written, or the window was closed |
+| `1` | A frame, a wait or a load failed; a resize could not be completed; a presentation error other than a resize was reported; a memory guard refused the load or the run. The device is brought to rest first, and a capture never exports a partial image |
+| `2` | A command-line error |
+| `3` | The host ran out of memory: a failed host allocation (`std::bad_alloc`) ends with one `host memory exhausted` ERROR line that names the available host commit and this exit code instead of terminating the process. `HARMONIA_FAIL_OVER_HOST_BUDGET=1` refuses such a load earlier with exit code 1 |
+
 ### Shared flags Theia relies on
 
 The remaining flags are parsed by Harmonia's `CliParser`. The complete list, including the
@@ -804,6 +817,10 @@ exactly the value `1`; every other value keeps the feature off.
 | `HARMONIA_TEXTURE_MIP_CHAIN` (shared library) | capture: level-0-only, interactive: full chain | Material-texture mip policy (`1`/`on` full chain, `0`/`off` level 0 only). `--output` captures disable material LOD and only sample LOD 0, so they skip storing unused mip levels (~25 % texture memory saved; mip 0 and pixels unchanged). Set `1` when forcing `THEIA_MATERIAL_LOD=1` in a capture. Non-crash budget guards `HARMONIA_FAIL_OVER_BUDGET=1` and `HARMONIA_MAX_DEVICE_MEMORY_MIB` are documented in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables) |
 | `THEIA_STATIC_HOST_MESH_DATA` | `release` (default) | Static CPU vertex/index host arrays (`MeshData`) are released after scene build (meshlets, emissive inventory, BLAS/TLAS already built; bounds cached so `objectAabb()` is unchanged), cutting host RAM/commit pressure by hundreds of MiB on heavy scenes. Dynamic (skinned/morphed) meshes always keep host arrays for deform/refit. Set `0` or `keep` to retain static host arrays for debugging/inspection. Never changes GPU buffers or images |
 | `HARMONIA_GPU_THROTTLE_PROFILE` (shared library) | `server` (full speed) | Set `courteous` or `desktop` on a desktop machine so renders yield GPU scheduling and give other apps idle time: low Vulkan 1.4 global queue priority (probed, with fallback), low per-queue priority, WDDM below-normal GPU process class on Windows, and `80%` duty-cycle captures. Individual overrides: `HARMONIA_GPU_LOW_PRIORITY=0\|1`, `HARMONIA_THROTTLE_DUTY_PCT=1..100` (`100` = no sleeps), `HARMONIA_THROTTLE_MAX_SLEEP_MS` (default `100`). Never changes pixels or frame indices; details in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables) |
+| `HARMONIA_SMS_FRAME_DEADLINE_S` | `60` | Bound of one manifold-sampling frame in seconds (a finite number between 1 and 86400; anything else keeps the default and is warned once): a queue that has not reached Ready by then fails the frame with its diagnostics dumped. It reaches `GiPass::Config::smsFrameDeadlineSeconds` through `smsFrameDeadlineSeconds()` in `src/theia/gi/GiPass.hpp` |
+| `HARMONIA_DRAIN_DEADLINE_S`, `HARMONIA_ONE_SHOT_TIMEOUT_S`, `HARMONIA_QUIESCE_TIMEOUT_S`, `HARMONIA_PIPELINE_CREATE_TIMEOUT_S` (shared library) | `60`, `60`, `60`, `1200` | The other bounded waits of a run, in seconds: the host's drain of a frame's continuation batches, every one-shot submission, the device-quiescence retry and one pipeline creation (the last with margin over a fresh `theia.gi` driver JIT of 512 s). Same parsing rule; details in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#environment-variables) |
+| `HARMONIA_HOST_BUDGET_MIB`, `HARMONIA_HOST_COMMIT_FLOOR_MIB`, `HARMONIA_FAIL_OVER_HOST_BUDGET` (shared library) | `12288`, `2048`, off | The host-commit guard of a scene load: less available host commit than the budget is warned about (or refused with `=1`), under the floor the load is refused or stops, each with exit code 1, before a host allocation can throw. Details in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#memory-guards) |
+| `HARMONIA_BUDGET_GUARD_SCOPE`, `HARMONIA_FOREIGN_PRESSURE_WARN_MIB` (shared library) | `capture`, `1536` | Where the device-memory budget guard of `HARMONIA_FAIL_OVER_BUDGET` / `HARMONIA_MAX_DEVICE_MEMORY_MIB` runs (`off`, `capture`, `always`: also the scene load and every 30 frames of the window) and the budget other processes must leave to this one before a `memory pressure:` WARNING reports the own/foreign split of the heap. Details in [Harmonia's README](https://github.com/McNopper/Harmonia/blob/main/README.md#memory-guards) |
 
 The toggles of the shared library that Theia runs with — the pipeline binary cache
 (`HARMONIA_PIPELINE_BINARY_CACHE`), frame timing and present-timing telemetry — are documented in

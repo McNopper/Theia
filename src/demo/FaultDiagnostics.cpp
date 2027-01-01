@@ -30,8 +30,7 @@ FaultDiagnostics::~FaultDiagnostics() {
 bool FaultDiagnostics::initialize(const harmonia::DeviceContext& ctx) noexcept {
     shutdown();
     m_ctx = &ctx;
-    m_firstError = VK_SUCCESS;
-    m_firstOperation = {};
+    m_latch.clear();
     m_firstHasStage = false;
     m_lastCompleted = "none";
     if (!faultStageIsolationEnabled(harmonia::core::getEnvString("THEIA_FAULT_STAGE_ISOLATION"))) {
@@ -128,7 +127,7 @@ void FaultDiagnostics::writeTimestamp(VkCommandBuffer cmd, std::uint32_t query) 
 }
 
 void FaultDiagnostics::beginStage(FaultStage stage, VkCommandBuffer cmd, std::string_view queueName) noexcept {
-    if (!m_enabled || m_firstError != VK_SUCCESS) {
+    if (!m_enabled || m_latch.firstError() != VK_SUCCESS) {
         return;
     }
     m_activeStage = stage;
@@ -147,7 +146,7 @@ void FaultDiagnostics::beginStage(FaultStage stage, VkCommandBuffer cmd, std::st
 }
 
 void FaultDiagnostics::endStage(VkCommandBuffer cmd) noexcept {
-    if (!m_enabled || m_firstError != VK_SUCCESS || !m_stageActive) {
+    if (!m_enabled || m_latch.firstError() != VK_SUCCESS || !m_stageActive) {
         return;
     }
     writeTimestamp(cmd, static_cast<std::uint32_t>(m_activeStage) * 2U + 1U);
@@ -157,8 +156,8 @@ VkResult FaultDiagnostics::submitStage(VkQueue queue,
                                        VkCommandBuffer cmd,
                                        std::span<const VkSemaphoreSubmitInfo> waits,
                                        std::span<const VkSemaphoreSubmitInfo> signals) noexcept {
-    if (!m_enabled || m_firstError != VK_SUCCESS) {
-        return m_firstError;
+    if (!m_enabled || m_latch.firstError() != VK_SUCCESS) {
+        return m_latch.firstError();
     }
     endStage(cmd);
     if (const VkResult result = vkEndCommandBuffer(cmd); result != VK_SUCCESS) {
@@ -180,8 +179,8 @@ VkResult FaultDiagnostics::submitStage(VkQueue queue,
 }
 
 VkResult FaultDiagnostics::observeFinal(VkSemaphore timeline, std::uint64_t signalValue) noexcept {
-    if (!m_enabled || m_firstError != VK_SUCCESS) {
-        return m_firstError;
+    if (!m_enabled || m_latch.firstError() != VK_SUCCESS) {
+        return m_latch.firstError();
     }
     return observe(timeline, signalValue, "frame");
 }
@@ -308,11 +307,12 @@ VkResult FaultDiagnostics::readGpuInterval() noexcept {
 }
 
 VkResult FaultDiagnostics::fail(std::string_view operation, VkResult result) noexcept {
-    if (result == VK_SUCCESS || m_firstError != VK_SUCCESS) {
-        return m_firstError == VK_SUCCESS ? result : m_firstError;
+    // The first failure wins: a later one (often the same device loss seen by the
+    // cleanup) cannot overwrite the initiating operation and stage.
+    if (result == VK_SUCCESS || m_latch.firstError() != VK_SUCCESS) {
+        return m_latch.firstError() == VK_SUCCESS ? result : m_latch.firstError();
     }
-    m_firstError = result;
-    m_firstOperation = operation;
+    m_latch.latch(operation, result);
     m_firstStage = m_activeStage;
     m_firstHasStage = m_stageActive;
     harmonia::core::Logger::error("fault_stage_first_failure stage={} frame={} slot={} queue={} operation={} result={} "
@@ -321,13 +321,13 @@ VkResult FaultDiagnostics::fail(std::string_view operation, VkResult result) noe
                                   m_frame,
                                   m_slot,
                                   m_queueName,
-                                  m_firstOperation,
-                                  static_cast<int>(m_firstError),
+                                  m_latch.firstOperation(),
+                                  static_cast<int>(m_latch.firstError()),
                                   m_lastCompleted);
-    if (m_ctx != nullptr && m_firstError == VK_ERROR_DEVICE_LOST) {
+    if (m_ctx != nullptr && m_latch.firstError() == VK_ERROR_DEVICE_LOST) {
         harmonia::vulkan_init::reportDeviceFault(*m_ctx);
     }
-    return m_firstError;
+    return m_latch.firstError();
 }
 
 } // namespace theia

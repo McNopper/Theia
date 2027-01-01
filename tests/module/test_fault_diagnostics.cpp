@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "demo/FaultDiagnostics.hpp"
 #include "fixtures/VulkanTestFixture.hpp"
@@ -74,6 +75,24 @@ TEST(TheiaFaultStageContract, NotReadyOrUnavailableTimestampsRemainPending) {
     EXPECT_TRUE(theia::timestampReadPending(VK_SUCCESS, 1U, 0U));
     EXPECT_FALSE(theia::timestampReadPending(VK_SUCCESS, 1U, 1U));
     EXPECT_FALSE(theia::timestampReadPending(VK_ERROR_DEVICE_LOST, 0U, 0U));
+}
+
+// The first failure of a frame is latched in every mode - the stage isolation off
+// included, which is how a deform or TLAS-update failure of an ordinary capture or
+// window frame reaches the host: captureDiagnosticError() returns it after record()
+// and the frame fails instead of accumulating against the failed state.
+TEST(TheiaFaultStageContract, TheFirstFailureIsLatchedWithoutIsolation) {
+    theia::FaultDiagnostics diagnostics;
+    EXPECT_EQ(diagnostics.firstError(), VK_SUCCESS);
+    EXPECT_EQ(diagnostics.firstOperation(), std::string_view{});
+    EXPECT_EQ(diagnostics.fail("vertex_deform", VK_ERROR_OUT_OF_DEVICE_MEMORY), VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    EXPECT_EQ(diagnostics.firstError(), VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    EXPECT_EQ(diagnostics.firstOperation(), "vertex_deform");
+    // A later failure of the same frame cannot overwrite the initiating operation.
+    EXPECT_EQ(diagnostics.fail("tlas_update", VK_ERROR_UNKNOWN), VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    EXPECT_EQ(diagnostics.firstOperation(), "vertex_deform");
+    EXPECT_EQ(diagnostics.fail("cleanup", VK_ERROR_DEVICE_LOST), VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    EXPECT_EQ(diagnostics.firstError(), VK_ERROR_OUT_OF_DEVICE_MEMORY);
 }
 
 TEST_F(VulkanFixture, FaultDiagnosticsObservesEveryStageWithAvailable64BitTimestamps) {

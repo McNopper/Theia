@@ -203,6 +203,7 @@ bool Application::onInitialize() {
             .smsEnabled = m_smsMode != SmsMode::Off,
             .smsPartitionResolution = m_smsPartitionResolution,
             .smsSpatialReuse = m_smsMode == SmsMode::Reuse,
+            .smsFrameDeadlineSeconds = smsFrameDeadlineSeconds(),
             .aov = config().aov,
         };
         switch (m_smsMode) {
@@ -343,8 +344,8 @@ void Application::onSceneUnload() {
 }
 
 bool Application::onSceneLoaded(const harmonia::scene::SceneLoader::SceneConfig& sceneConfig) {
-    if (m_scene->build(deviceContext(), commandPool()) != VK_SUCCESS) {
-        harmonia::core::Logger::error("Failed to build scene TLAS");
+    if (const VkResult result = m_scene->build(deviceContext(), commandPool()); result != VK_SUCCESS) {
+        harmonia::core::Logger::error("Failed to build scene TLAS: VkResult {}", static_cast<std::int32_t>(result));
         return false;
     }
     // ANI4+ANI5 renderer half: the shared GPU deformation pass (skinned or
@@ -508,12 +509,13 @@ void Application::record(VkCommandBuffer cmd, const harmonia::app::RenderTarget&
                                                                         m_scene->vertexBuffer(),
                                                                         m_scene->meshSceneVertexOffsets());
                     deformResult != VK_SUCCESS) {
-                    harmonia::core::Logger::error("Vertex deform failed: VkResult {}",
-                                                  static_cast<std::int32_t>(deformResult));
+                    // Latched: the host fails the frame through captureDiagnosticError().
+                    static_cast<void>(m_faultDiagnostics.fail("vertex_deform", deformResult));
                 }
             }
             if (const VkResult r = m_scene->updateTlas(deviceContext(), commandPool()); r != VK_SUCCESS) {
-                harmonia::core::Logger::error("TLAS update failed: VkResult {}", static_cast<std::int32_t>(r));
+                // Latched for the same reason: a frame traced against a stale TLAS is wrong.
+                static_cast<void>(m_faultDiagnostics.fail("tlas_update", r));
             }
             if (m_tickTimingLogged) {
                 using Millis = std::chrono::duration<double, std::milli>;
@@ -538,6 +540,10 @@ void Application::record(VkCommandBuffer cmd, const harmonia::app::RenderTarget&
         }
     }
 
+    // A failed tick is latched: the host fails the frame after record(), so record nothing more of it.
+    if (m_faultDiagnostics.firstError() != VK_SUCCESS) {
+        return;
+    }
     m_renderer->setRngState(frameIndex(), config().rngSeed, config().deterministicReplay);
 
     const CameraMatrices cam = computeCameraMatrices(target);
@@ -653,9 +659,10 @@ void Application::onSceneFrameReady(VkCommandBuffer cmd) noexcept {
     }
 }
 
-void Application::onResize(VkExtent2D extent) noexcept {
+bool Application::onResize(VkExtent2D extent) noexcept {
+    // False stops the run (exit code 1): a renderer without its G-buffers or GI pass must not record on.
     if (!m_renderer) {
-        return;
+        return true; // nothing extent-dependent exists before onInitialize
     }
 
     // Shut down GiPass and MotionVectorPass first — their descriptor sets reference the old
@@ -668,7 +675,7 @@ void Application::onResize(VkExtent2D extent) noexcept {
     // the HDR image handles (App::handleResize has already recreated the HDR image).
     if (!m_renderer->resize(extent.width, extent.height, hdrImage().handle(), hdrImage().view())) {
         harmonia::core::Logger::error("ForwardRenderer resize failed");
-        return;
+        return false;
     }
 
     // Reinitialize LightCuller for the new tile grid.
@@ -696,11 +703,12 @@ void Application::onResize(VkExtent2D extent) noexcept {
             .smsEnabled = m_smsMode != SmsMode::Off,
             .smsPartitionResolution = m_smsPartitionResolution,
             .smsSpatialReuse = m_smsMode == SmsMode::Reuse,
+            .smsFrameDeadlineSeconds = smsFrameDeadlineSeconds(),
             .aov = config().aov,
         };
         if (!m_giPass.initialize(deviceContext(), giCfg, commandPool())) {
             harmonia::core::Logger::error("GiPass resize failed");
-            return; // GiPass's latched completion error aborts the next logical frame.
+            return false;
         }
         m_renderer->setRestirDiActive(giActive() && (m_useRestirDi || m_useRestirPt));
 
@@ -735,6 +743,7 @@ void Application::onResize(VkExtent2D extent) noexcept {
     // Invalidate the previous VP on resize so the first post-resize frame uses
     // curVP == prevVP (zero motion vectors), preventing a one-frame disocclusion spike.
     m_prevViewProjValid = false;
+    return true;
 }
 
 std::pair<VkCommandBuffer, VkSemaphore> Application::onBeforeSceneStages(VkCommandBuffer renderCmd) noexcept {

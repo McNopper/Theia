@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "harmonia/DeviceContext.hpp"
+#include "harmonia/core/ErrorLatch.hpp"
 
 namespace theia {
 
@@ -48,8 +49,10 @@ class FaultDiagnostics {
     void shutdown() noexcept;
 
     [[nodiscard]] bool enabled() const noexcept { return m_enabled; }
-    [[nodiscard]] VkResult firstError() const noexcept { return m_firstError; }
-    [[nodiscard]] std::string_view firstOperation() const noexcept { return m_firstOperation; }
+    /// The first failure latched by fail() (shared core::ErrorLatch with Hyperion's
+    /// record latch); the host reads it through captureDiagnosticError().
+    [[nodiscard]] VkResult firstError() const noexcept { return m_latch.firstError(); }
+    [[nodiscard]] std::string_view firstOperation() const noexcept { return m_latch.firstOperation(); }
     [[nodiscard]] const char* firstStage() const noexcept {
         return m_firstHasStage ? faultStageName(m_firstStage) : "none";
     }
@@ -94,8 +97,9 @@ class FaultDiagnostics {
     std::string_view m_queueName = "none";
     const char* m_lastCompleted = "none";
 
-    VkResult m_firstError = VK_SUCCESS;
-    std::string_view m_firstOperation{};
+    /// The first failure and its operation, latched whether or not the stage isolation
+    /// is on (a deform or TLAS-update failure of a frame is latched in every mode).
+    harmonia::core::ErrorLatch m_latch;
     FaultStage m_firstStage = FaultStage::InitialGraphics;
     bool m_firstHasStage = false;
 
