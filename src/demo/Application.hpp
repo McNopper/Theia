@@ -3,7 +3,6 @@
 
 #include <volk/volk.h>
 
-#include <aether/format/SceneAnimator.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <memory>

@@ -94,6 +94,34 @@ Output: one line per finding, with `--report` the derived scan roots and file co
 
 Exit codes: 0 clean, 1 findings, 77 nothing scanned.
 
+### check_seams.py
+
+The seam gate (the same file in every repository of the family). A seam is an interface two
+parts of the family agree on; the gate turns the major seams (Harmonia's architecture plan,
+"Architecture seams") into include rules, so a seam is checked on every build instead of
+remembered. The rules live in the per-repository contract `tools/check_seams.toml` as
+`[[seam]]` tables (`name`, `scope`, `forbidden`, `allowed`, `permitted`); nothing is
+per-repository in the script. In this repository one rule holds, seam 1 (the scene description
+interface): a renderer consumes the engine's types and includes no header of the description
+library (`aether/`), in the sources and in the tests alike - the description's types reach Theia
+through Harmonia's headers. There is no allow-list entry: a renderer that needs something from
+the description asks the engine for it. `ARCHITECTURE.md` states the same rule as
+`forbidden: aether` for `src/`.
+
+```powershell
+python tools/check_seams.py --repo .
+python tools/check_seams.py --repo . --contract <file>
+python tools/test_check_seams.py
+```
+
+Output: one `info  seam <name>: <n> files in scope` line per rule, then one
+`seam  <name>: <file>:<line>: #include "<path>"` line per finding; a clean run ends with
+`check_seams: clean (<n> files, <n> rule(s))`.
+
+Exit codes: 0 clean, 1 findings or a broken contract, 77 no contract or nothing scanned.
+`ctest` registers the script as `test_seams` and its receipts as `test_check_seams` (label
+`analysis`) in every checkout; the CI lint job runs the same command.
+
 ### check_tidy.py
 
 Runs clang-tidy over every project translation unit in `build/compile_commands.json`, in parallel.

@@ -566,6 +566,21 @@ if(PROJECT_IS_TOP_LEVEL)
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_docs_refs.py
                          "${CMAKE_SOURCE_DIR}" --strict)
         set_tests_properties(test_docs_refs PROPERTIES SKIP_RETURN_CODE 77 LABELS analysis RUN_SERIAL TRUE)
+        # The seam gate: tools/check_seams.py and its contract
+        # tools/check_seams.toml are vendored too. It turns the include
+        # rules of the family's seams (Harmonia PLAN.md, "Architecture
+        # seams") into a per-repository check - here, that a renderer
+        # includes no header of the description library (aether/): the
+        # description's types reach it through the engine's headers.
+        # test_check_seams.py is the gate's self-test on synthetic trees
+        # (CPU only, no build).
+        add_test(NAME test_seams
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_seams.py
+                         --repo "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(test_seams PROPERTIES SKIP_RETURN_CODE 77 LABELS analysis RUN_SERIAL TRUE)
+        add_test(NAME test_check_seams
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/test_check_seams.py)
+        set_tests_properties(test_check_seams PROPERTIES LABELS analysis RUN_SERIAL TRUE)
         # The diagram gate: tools/mermaid parses and renders every Mermaid block of the
         # tracked Markdown with the pinned Mermaid 13 (the CI lint job runs `npm ci` and
         # the check; locally install once with `npm ci` in tools/mermaid). Registered

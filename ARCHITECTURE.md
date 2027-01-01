@@ -72,8 +72,8 @@ scan: src
 extensions: .hpp, .cpp
 exclude: build, _deps, .git
 unclassified: error
-external: SDL3, aether, harmonia, slang-math, vma, volk
-forbidden: hyperion
+external: SDL3, harmonia, slang-math, vma, volk
+forbidden: hyperion, aether
 quotes_relative: true
 repo_fallback: false
 cycles: true
@@ -127,9 +127,11 @@ The keys of the block mean the same in every repository of the family;
 [Harmonia's ARCHITECTURE.md, The machine contract][harmonia-contract] explains them. Three lines
 are specific to Theia:
 
-- `external: SDL3, aether, harmonia, slang-math, vma, volk`: the include roots of other
+- `external: SDL3, harmonia, slang-math, vma, volk`: the include roots of other
   repositories and libraries. They are counted and reported, never violations.
-- `forbidden: hyperion`: an include of a `hyperion/` path is a violation.
+- `forbidden: hyperion, aether`: an include of a `hyperion/` path is a violation.
+  `forbidden: aether`: seam 1 - a renderer consumes the engine's types and includes no header of
+  the description library (`tools/check_seams.toml` states the same rule).
 - The namespace knobs are not set. Theia's classes live in `namespace theia` by convention; the
   check does not enforce it.
 
@@ -334,6 +336,8 @@ defaults.
   regenerate the diagrams with `python tools/check_arch.py --diagram`; a stale diagram is reported
   as diagram drift. How to change a contract, with the procedure and the `--derive` draft, is in
   [Harmonia's ARCHITECTURE.md][harmonia-change].
+- The seam rule `forbidden: aether` is also checked by `python tools/check_seams.py --repo .`
+  against `tools/check_seams.toml`, in every source file of the repository including the tests.
 
 [harmonia-change]: https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md#changing-the-contract
 

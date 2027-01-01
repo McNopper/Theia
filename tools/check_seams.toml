@@ -1,0 +1,11 @@
+# check_seams contract - Theia, a renderer.
+#
+# Seam 1 (the scene description interface): a renderer consumes the engine's
+# types and includes no header of the description library - the description's
+# types reach it through the engine's headers (harmonia/scene/SceneLoader.hpp
+# and the modules below it). There is no allow-list entry: a renderer that
+# needs something from the description asks the engine for it.
+
+[[seam]]
+name = "description"
+forbidden = ["aether/"]

@@ -582,10 +582,11 @@ lines of `CMakeLists.txt`). The module binary registers **120 gtest entries = 10
 non-`FrameFixture` + 15 `FrameFixture`**; the 5 AOV contract tests of
 `tests/module/test_light_path_aov.cpp` are among the 105, and the sixth AOV test,
 `SmsAovFrameFixture.*`, is one of the 15 long ones. `CMakeLists.txt` adds the check entries with
-the label `analysis`: `test_tidy`, `test_arch`, `test_docs_refs` and `test_mermaid` in every checkout
+the label `analysis`: `test_tidy`, `test_arch`, `test_docs_refs`, `test_seams`, `test_check_seams`
+and `test_mermaid` in every checkout
 (their engines and the Mermaid install are vendored in `tools/`), and `test_dead` only where the
 sibling repositories exist next to this one. The non-long selection `ctest -E "FrameFixture"` is
-therefore **110 entries without `test_dead` and 111 with it** (105 gtest entries plus 5 or 6
+therefore **111 entries without `test_dead` and 112 with it** (105 gtest entries plus 6 or 7
 analysis entries, counted on 2027-01-01 from the discovery file and `build/CTestTestfile.cmake`);
 `ctest -N` lists a build exactly.
 The v1.3.0-pre-alpha release run passed the non-long selection with 0 failed and 0 skipped
@@ -622,6 +623,7 @@ with `RUN_SERIAL`.
 | Command | What it does | Exit codes |
 |---------|--------------|------------|
 | `python tools/check_arch.py` | Measures the include graph of `src/` against the contract in `ARCHITECTURE.md`: declared edges only, layer order, no cycles, no file of 1000 lines or more | 0 clean, 1 violations, 2 usage error, 77 skipped |
+| `python tools/check_seams.py` | Checks the include lines of the sources and the tests against the rules in `tools/check_seams.toml`; here: no `aether/` include in a renderer | 0 clean, 1 findings or a broken contract, 77 no contract or nothing scanned |
 | `python tools/check_dead.py --family ..` | Finds orphan headers, sources that are never compiled and FetchContent declarations that are never consumed; with `--family`, a header used by a sibling repository is not an orphan | 0 clean, 1 findings, 77 nothing scanned |
 | `python tools/check_tidy.py` | Runs clang-tidy over `build/compile_commands.json`; `clang-diagnostic-*`, `clang-analyzer-*` and `bugprone-*` findings fail, the rest are reported; the log is `build/clang_tidy.log`. Without `--jobs`, at most `min(cpu_count - 2, HARMONIA_CPU_THREADS)` processes run in parallel (half of the machine, at most 8), so the lane leaves a shared machine its other half | 0 clean, 1 findings, 77 toolchain or database missing |
 | `cmake --build build --target verify-full` | Build, unfiltered `ctest` (includes on-demand `FrameFixture` tests!), `format-check`, `cppcheck` and `tidy`; use `ctest -E "FrameFixture"` plus the check targets for the non-long selection | non-zero on any failure |
@@ -629,8 +631,9 @@ with `RUN_SERIAL`.
 
 `ctest` registers `check_tidy.py` as `test_tidy`, the architecture check as `test_arch`, the
 documentation-reference check (`tools/check_docs_refs.py`, vendored like the others) as
-`test_docs_refs` and the dead-code check as `test_dead` (all with label `analysis`). `test_arch`
-and `test_docs_refs` and the Mermaid check (`tools/mermaid/check_mermaid.mjs`, `test_mermaid`) are registered in every checkout with Node and the Mermaid install, and the CI lint job runs them;
+`test_docs_refs`, the seam gate (`tools/check_seams.py`) as `test_seams` with its receipts as
+`test_check_seams`, and the dead-code check as `test_dead` (all with label `analysis`). `test_arch`,
+`test_docs_refs`, `test_seams`, `test_check_seams` and the Mermaid check (`tools/mermaid/check_mermaid.mjs`, `test_mermaid`) are registered in every checkout with Node and the Mermaid install, and the CI lint job runs the gates;
 `test_dead` is registered where the sibling checkouts exist next to the repository. Sanitizers are
 available for Clang and GCC configures with `-DTHEIA_SANITIZER=address`, `undefined` or `thread`.
 The tools are described in [tools/README.md](tools/README.md).
@@ -649,9 +652,10 @@ manual dispatch:
   4. The dependency advisory check: `Harmonia/tools/check_vcpkg_advisories.py vcpkg.json`, after
      a checkout of Harmonia for this step. It resolves the pinned vcpkg closure and queries the
      OSV `vcpkg` ecosystem, fail-closed.
-  5. The architecture gate (`python tools/check_arch.py --repo . --doc ARCHITECTURE.md`) and the
+  5. The architecture gate (`python tools/check_arch.py --repo . --doc ARCHITECTURE.md`), the
+     seam gate (`python tools/check_seams.py --repo .`) and the
      documentation gate (`python tools/check_docs_refs.py . --strict`), the same commands as
-     `test_arch`, `test_docs_refs` and `test_mermaid` ([Static analysis and checks](#static-analysis-and-checks)).
+     `test_arch`, `test_seams`, `test_docs_refs` and `test_mermaid` ([Static analysis and checks](#static-analysis-and-checks)).
   6. The Mermaid gate: `npm ci` and `node check_mermaid.mjs ../..` in `tools/mermaid`; every
      Mermaid block of the tracked Markdown must parse and render with the pinned Mermaid 13.
   7. actionlint over the workflow and yamllint (`-d relaxed`) over the workflow directory.

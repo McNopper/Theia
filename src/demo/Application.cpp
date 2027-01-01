@@ -935,12 +935,12 @@ std::pair<VkCommandBuffer, VkSemaphore> Application::onBeforeSceneStages(VkComma
 }
 
 void Application::placeBoundCamera() {
-    if (!m_cameraNodeId || m_scene == nullptr || m_scene->attachedScene() == nullptr || m_renderer == nullptr) {
+    if (!m_cameraNodeId || m_scene == nullptr || m_renderer == nullptr) {
         return;
     }
-    const auto pose = aether::SceneAnimator::cameraPoseFromEvaluated(*m_scene->evaluatedScene());
+    const auto pose = m_scene->evaluatedCameraPose();
     if (!pose) {
-        return; // hand-built scene without a placement - keep the current view
+        return; // no attached source, or no placement (a hand-built scene) - keep the current view
     }
     m_camera = harmonia::renderer::CameraAssembly::fromPose(m_camera, *pose);
     m_renderer->setCamera(m_camera);
