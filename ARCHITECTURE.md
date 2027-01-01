@@ -251,7 +251,7 @@ flowchart TB
   that set, and the production set-0 layout stays at 36 bindings. Both shapes are kept because the
   driver's pipeline JIT is sensitive to a change of the kernel's codegen or of the set-0 layout
   ([PLAN.md](PLAN.md#known-limitations)). A capture reads the buckets through
-  `IRenderer::aovBuckets()` in Harmonia's `AppOffscreen` and writes `<stem>_aov.exr` with
+  `IRenderer::aovBuckets()` in Harmonia's `RenderSession::captureOffscreen` and writes `<stem>_aov.exr` with
   `saveExrAov`. What the walk computes is in [README: Light-path AOV](README.md#light-path-aov).
 - **Post passes.** Motion vectors and TAA are recorded in `Application::onSceneFrameReady()`,
   after the GI pass and all of its continuation batches, because both read the HDR image the GI
@@ -293,7 +293,9 @@ rebound into the frame slot's descriptor buffer every frame.
 `src/demo/Application.hpp` declares `class Application final : public harmonia::app::App,
 public harmonia::app::IRenderer, public harmonia::app::IFrameCompletion`. The interfaces are
 Harmonia's ([Static view of the interfaces][harmonia-interfaces]); Theia implements them as
-follows.
+follows. `App` is the window host of a `RenderSession` - Harmonia's frame orchestration
+without a window - which it drives with this `Application` as the client, so the hooks below
+are the session's `ISessionClient` and no source of Theia names the session.
 
 | Interface member | Theia's implementation |
 |------------------|------------------------|

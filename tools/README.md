@@ -101,12 +101,13 @@ parts of the family agree on; the gate turns the major seams (Harmonia's archite
 "Architecture seams") into include rules, so a seam is checked on every build instead of
 remembered. The rules live in the per-repository contract `tools/check_seams.toml` as
 `[[seam]]` tables (`name`, `scope`, `forbidden`, `allowed`, `permitted`); nothing is
-per-repository in the script. In this repository one rule holds, seam 1 (the scene description
-interface): a renderer consumes the engine's types and includes no header of the description
+per-repository in the script. In this repository two rules hold. The first is seam 1 (the scene description interface): a renderer consumes the engine's types and includes no header of the description
 library (`aether/`), in the sources and in the tests alike - the description's types reach Theia
 through Harmonia's headers. There is no allow-list entry: a renderer that needs something from
 the description asks the engine for it. `ARCHITECTURE.md` states the same rule as
-`forbidden: aether` for `src/`.
+`forbidden: aether` for `src/`. The second is seam 2 (the render interface): the engine's window host
+header is included by `src/demo/Application.hpp` only - the application class that subclasses it; every other file is driven through `IRenderer` and `ISessionClient`, and the entry
+point builds `harmonia::app::AppConfig` and hands it to the application.
 
 ```powershell
 python tools/check_seams.py --repo .

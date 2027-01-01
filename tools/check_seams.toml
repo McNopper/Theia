@@ -9,3 +9,12 @@
 [[seam]]
 name = "description"
 forbidden = ["aether/"]
+
+# Seam 2 (the render interface), the renderer side: the window host (harmonia::app::App) is
+# subclassed by the application class only; every other file of the renderer is driven through
+# IRenderer and ISessionClient and never reaches for the host. The entry point builds the
+# configuration (harmonia/app/AppConfig.hpp) and hands it to the application.
+[[seam]]
+name = "render-interface-host"
+forbidden = ["harmonia/app/App.hpp"]
+allowed = ["src/demo/Application.hpp"]

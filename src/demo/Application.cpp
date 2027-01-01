@@ -524,7 +524,7 @@ void Application::record(VkCommandBuffer cmd, const harmonia::app::RenderTarget&
                                              Millis(std::chrono::steady_clock::now() - stamped).count());
             }
             // A sequence capture restarts accumulation once per output frame
-            // (in AppOffscreen) and owns that restart: with a shutter the time
+            // (in RenderSession::captureOffscreen) and owns that restart: with a shutter the time
             // changes once per time-sample stratum (consecutive samples share
             // one instant via timeSampleOfFrame), and all accumulate.
             if (!sequenceCaptureActive()) {
