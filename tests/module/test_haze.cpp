@@ -281,9 +281,9 @@ TEST(TheiaHazeConfig, InvalidSectionsDoNotLoad) {
         "[haze]\ndensity = -0.02\nheight = 40.0\n",
         "[haze]\ndensity = 0.02\nheight = 0.0\n",
     }};
-    for (std::size_t k = 0U; k < kRejected.size(); ++k) {
-        SCOPED_TRACE(kRejected[k]);
-        const auto path = writeScene("invalid.scene.toml", kRejected[k]);
+    for (const auto& rejected : kRejected) {
+        SCOPED_TRACE(rejected);
+        const auto path = writeScene("invalid.scene.toml", rejected);
         EXPECT_FALSE(loadScene(path).has_value()) << "the loader must refuse this section";
         std::filesystem::remove_all(path.parent_path());
     }
