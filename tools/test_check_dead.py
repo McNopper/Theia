@@ -55,9 +55,15 @@ def exact_case_exists(path: str) -> bool:
 
 
 class case_sensitive_open:
-    """Context manager: emulate a case-sensitive filesystem for open() calls."""
+    """Context manager: emulate a case-sensitive filesystem for open() calls under root.
 
-    def __init__(self, active: bool = True):
+    Only the components BELOW `root` are case-checked: the OS temp directory above it may
+    contain 8.3 short names (e.g. RUNNER~1 on Windows CI runners), which os.listdir reports
+    as their long names.
+    """
+
+    def __init__(self, root: Path, active: bool = True):
+        self.root = str(root.resolve())
         self.active = active
         self.saved = None
 
@@ -69,13 +75,20 @@ class case_sensitive_open:
 
         def strict_open(file, *args, **kwargs):
             try:
-                fspath = os.fspath(file)
+                fspath = os.fsdecode(file)
             except TypeError:
                 return outer.saved(file, *args, **kwargs)
-            if isinstance(fspath, (str, bytes)) and os.path.exists(fspath):
-                s = os.fsdecode(fspath)
-                if not exact_case_exists(s):
-                    raise FileNotFoundError(2, "No such file or directory (case-sensitive open)", s)
+            try:
+                rel = os.path.relpath(os.path.abspath(fspath), outer.root)
+            except ValueError:
+                return outer.saved(file, *args, **kwargs)
+            if rel == "." or rel.startswith(".."):
+                return outer.saved(file, *args, **kwargs)
+            cur = outer.root
+            for comp in pathlib_parts(rel):
+                if not os.path.isdir(cur) or comp not in os.listdir(cur):
+                    raise FileNotFoundError(2, "No such file or directory (case-sensitive open)", fspath)
+                cur = os.path.join(cur, comp)
             return outer.saved(file, *args, **kwargs)
 
         builtins.open = strict_open
@@ -85,6 +98,10 @@ class case_sensitive_open:
         if self.saved is not None:
             builtins.open = self.saved
             self.saved = None
+
+
+def pathlib_parts(rel: str) -> list[str]:
+    return [c for c in rel.replace("\\", "/").split("/") if c]
 
 
 def tree(root: Path, files: dict[str, str]) -> Path:
@@ -127,7 +144,7 @@ def main() -> int:
 
         # 1. A genuine orphan is still caught - under the case-sensitive simulation.
         repo = tree(base / "clean", dict(BASE_FILES))
-        with case_sensitive_open(True):
+        with case_sensitive_open(repo, True):
             rc, out = run_dead(repo)
             check("case-sensitive FS: CamelCase files open and clean headers are not orphans",
                   rc == 0 and "check_dead: clean" in out, out.strip().splitlines()[-1] if out.strip() else "")
@@ -136,7 +153,7 @@ def main() -> int:
 
         # 2. Negative control: an actually orphaned CamelCase header is still a finding.
         (repo / "src/aether/types/OrphanHeader.hpp").write_text("// unused\n", encoding="utf-8")
-        with case_sensitive_open(True):
+        with case_sensitive_open(repo, True):
             rc, out = run_dead(repo)
             check("case-sensitive FS: a real orphan header is still a finding (case preserved in output)",
                   rc == 1 and "src/aether/types/OrphanHeader.hpp" in out,
@@ -147,7 +164,7 @@ def main() -> int:
         ml = repo / "src/aether/format/MaterialLibrary.cpp"
         original = ml.read_text(encoding="utf-8")
         ml.write_text(original.replace('#include "aether/format/toml_readers.hpp"\n', ""), encoding="utf-8")
-        with case_sensitive_open(True):
+        with case_sensitive_open(repo, True):
             rc, out = run_dead(repo)
             orphan_lines = [ln.strip() for ln in out.splitlines() if "toml_readers.hpp" in ln or "MaterialDesc.hpp" in ln]
             check("removing one include from a CamelCase .cpp exposes its header as orphan",
@@ -156,7 +173,7 @@ def main() -> int:
         ml.write_text(original, encoding="utf-8")
 
         # 4. Case-insensitive filesystem simulation (normal Windows behavior) also stays clean.
-        with case_sensitive_open(False):
+        with case_sensitive_open(repo, False):
             rc, out = run_dead(repo)
             check("case-insensitive filesystem: still clean", rc == 0, out.strip().splitlines()[-1] if out.strip() else "")
 
@@ -169,7 +186,7 @@ def main() -> int:
         tree(base / "sib", {
             "src/app/User.cpp": '#include "lib/SharedThing.hpp"\nint useIt() { return 0; }\n',
         })
-        with case_sensitive_open(True):
+        with case_sensitive_open(base, True):
             out = io.StringIO()
             with redirect_stdout(out):
                 rc_alone = cd.main(["--repo", str(repo2)])
