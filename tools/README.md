@@ -70,6 +70,10 @@ same command. Exit codes: 0 clean, 2 findings, 1 usage or I/O error.
 
 ### check_dead.py
 
+Its CPU receipts run as `tools/test_check_dead.py` (`test_check_dead`, label `analysis`,
+always registered): synthetic trees including a case-sensitive filesystem simulation, since a
+scanner that lowercases paths must still open files by their exact on-disk case.
+
 The vendored engine (version 1.1.2) of the check-dead skill. It reports three classes of findings:
 
 - orphan headers: headers that no file includes;

@@ -183,7 +183,7 @@ ctest --test-dir build -E "FrameFixture" --output-on-failure
 - **Owner test policy (2026-12-19).** The long `FrameFixture` tests are **on demand only**
   (bug investigation or owner request) and **never a release gate**. `ctest -E "FrameFixture"`
   is the non-long selection; what a build registers depends on the checkout, because the check
-  entries (`test_tidy`, `test_arch`, `test_docs_refs`, `test_seams`, `test_check_seams`, `test_mermaid` where Node and the Mermaid install exist, and `test_dead` where the sibling checkouts
+  entries (`test_tidy`, `test_arch`, `test_docs_refs`, `test_seams`, `test_check_seams`, `test_check_dead`, `test_mermaid` where Node and the Mermaid install exist, and `test_dead` where the sibling checkouts
   exist) sit next to the gtest entries. The counts live in one place:
   [Module tests](README.md#module-tests). Unfiltered `ctest` and `verify-full` run the slow
   `FrameFixture` tests too.

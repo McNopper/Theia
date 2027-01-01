@@ -581,6 +581,9 @@ if(PROJECT_IS_TOP_LEVEL)
         add_test(NAME test_check_seams
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/test_check_seams.py)
         set_tests_properties(test_check_seams PROPERTIES LABELS analysis RUN_SERIAL TRUE)
+        add_test(NAME test_check_dead
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/test_check_dead.py)
+        set_tests_properties(test_check_dead PROPERTIES LABELS analysis RUN_SERIAL TRUE)
         # The diagram gate: tools/mermaid parses and renders every Mermaid block of the
         # tracked Markdown with the pinned Mermaid 13 (the CI lint job runs `npm ci` and
         # the check; locally install once with `npm ci` in tools/mermaid). Registered

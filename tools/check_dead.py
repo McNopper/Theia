@@ -45,7 +45,7 @@ import os
 import re
 import sys
 
-CHECK_DEAD_VERSION = "1.1.2"
+CHECK_DEAD_VERSION = "1.1.3"
 
 SKIP_EXIT = 77
 
@@ -107,9 +107,11 @@ def scan_files(repo: str, roots: list[str]) -> list[str]:
             for f in fn:
                 ext = os.path.splitext(f)[1]
                 if ext in HEADER_EXTS or ext in SOURCE_EXTS:
-                    rel = os.path.relpath(os.path.join(dp, f), repo)
-                    files.append(norm(rel))
-    return sorted(set(files))
+                    # Real case on disk: on a case-sensitive filesystem open() of a lowercased
+                    # path fails, and cmake_mentions compares exact names against CMake text.
+                    rel = os.path.relpath(os.path.join(dp, f), repo).replace("\\", "/")
+                    files.append(rel)
+    return sorted(set(files), key=lambda s: s.lower())
 
 
 def load_exceptions(repo: str) -> list[tuple[str, str]]:
@@ -132,7 +134,8 @@ def excepted(check: str, key: str, entries: list[tuple[str, str]]) -> bool:
     for c, pattern in entries:
         if c != check:
             continue
-        if pattern in key or key in pattern:  # path-suffix or name match
+        k = key.lower()  # exceptions are stored lowercase-normalized
+        if pattern in k or k in pattern:  # path-suffix or name match
             return True
     return False
 
@@ -142,10 +145,11 @@ def build_include_edges(repo: str, files: list[str]) -> dict[str, set[str]]:
     spelling that resolves to it: exact relative, or path-suffix match)."""
     by_suffix: dict[str, list[str]] = {}
     for f in files:
-        # index each file under progressively shorter suffixes of its path
+        # index each file under progressively shorter LOWERCASE suffixes of its path
+        # (include specs match case-insensitively); values keep the real on-disk path
         parts = f.split("/")
         for i in range(len(parts)):
-            by_suffix.setdefault("/".join(parts[i:]), []).append(f)
+            by_suffix.setdefault("/".join(parts[i:]).lower(), []).append(f)
 
     edges: dict[str, set[str]] = {f: set() for f in files}
     for f in files:
@@ -256,6 +260,7 @@ def family_consumes(index: dict[str, set[str]], member_files: dict[str, set[str]
     snapshot of the family) is self-referential, not a consumer, and is
     excluded."""
     consumers: set[str] = set()
+    key = key.lower()  # family index keys and include specs are lowercase-normalized
     variants = {key}
     parts = key.split("/")
     if len(parts) > 1:

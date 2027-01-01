@@ -582,11 +582,11 @@ lines of `CMakeLists.txt`). The module binary registers **120 gtest entries = 10
 non-`FrameFixture` + 15 `FrameFixture`**; the 5 AOV contract tests of
 `tests/module/test_light_path_aov.cpp` are among the 105, and the sixth AOV test,
 `SmsAovFrameFixture.*`, is one of the 15 long ones. `CMakeLists.txt` adds the check entries with
-the label `analysis`: `test_tidy`, `test_arch`, `test_docs_refs`, `test_seams`, `test_check_seams`
-and `test_mermaid` in every checkout
+the label `analysis`: `test_tidy`, `test_arch`, `test_docs_refs`, `test_seams`, `test_check_seams`,
+`test_check_dead` and `test_mermaid` in every checkout
 (their engines and the Mermaid install are vendored in `tools/`), and `test_dead` only where the
 sibling repositories exist next to this one. The non-long selection `ctest -E "FrameFixture"` is
-therefore **111 entries without `test_dead` and 112 with it** (105 gtest entries plus 6 or 7
+therefore **112 entries without `test_dead` and 113 with it** (105 gtest entries plus 7 or 8
 analysis entries, counted on 2027-01-01 from the discovery file and `build/CTestTestfile.cmake`);
 `ctest -N` lists a build exactly.
 The v1.3.0-pre-alpha release run passed the non-long selection with 0 failed and 0 skipped
@@ -632,8 +632,8 @@ with `RUN_SERIAL`.
 `ctest` registers `check_tidy.py` as `test_tidy`, the architecture check as `test_arch`, the
 documentation-reference check (`tools/check_docs_refs.py`, vendored like the others) as
 `test_docs_refs`, the seam gate (`tools/check_seams.py`) as `test_seams` with its receipts as
-`test_check_seams`, and the dead-code check as `test_dead` (all with label `analysis`). `test_arch`,
-`test_docs_refs`, `test_seams`, `test_check_seams` and the Mermaid check (`tools/mermaid/check_mermaid.mjs`, `test_mermaid`) are registered in every checkout with Node and the Mermaid install, and the CI lint job runs the gates;
+`test_check_seams`, and the dead-code check as `test_dead` with its receipts as `test_check_dead` (all
+with label `analysis`). `test_arch`, `test_docs_refs`, `test_seams`, `test_check_seams`, `test_check_dead` and the Mermaid check (`tools/mermaid/check_mermaid.mjs`, `test_mermaid`) are registered in every checkout with Node and the Mermaid install, and the CI lint job runs the gates;
 `test_dead` is registered where the sibling checkouts exist next to the repository. Sanitizers are
 available for Clang and GCC configures with `-DTHEIA_SANITIZER=address`, `undefined` or `thread`.
 The tools are described in [tools/README.md](tools/README.md).
