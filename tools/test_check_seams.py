@@ -108,6 +108,24 @@ def main() -> int:
         code, out = run_gate(repo, str(contracts / "renderer.toml"))
         check("renderer: the same tree through the engine is clean", code == 0 and "check_seams: clean" in out)
 
+        # a nested sibling checkout (a CI lint job places `Harmonia/` inside the workspace root)
+        # is another repository: its sources are never this repository's seam
+        nested = repo / "Harmonia" / "src" / "harmonia" / "app"
+        nested.mkdir(parents=True)
+        (nested / "App.cpp").write_text('#include "harmonia/app/App.hpp"\n#include "aether/types/SceneDesc.hpp"\n', encoding="utf-8")
+        code, out = run_gate(repo, str(contracts / "renderer.toml"))
+        check("renderer: a nested directory without a checkout marker is still scanned (control)",
+              code == 1 and "Harmonia/src/harmonia/app/App.cpp:2" in out)
+        (repo / "Harmonia" / ".git").mkdir()
+        code, out = run_gate(repo, str(contracts / "renderer.toml"))
+        check("renderer: a nested checkout (its own .git) is another repository and not a finding",
+              code == 0 and "check_seams: clean" in out and "Harmonia/" not in out)
+        (repo / "Harmonia" / ".git").rmdir()
+        (repo / "Harmonia" / ".git").write_text("gitdir: ../.git/modules/Harmonia\n", encoding="utf-8")
+        code, out = run_gate(repo, str(contracts / "renderer.toml"))
+        check("renderer: a .git FILE (a submodule worktree marker) counts as a checkout too",
+              code == 0 and "check_seams: clean" in out)
+
         # ---- the engine rules: readers only in the allow-listed files, never in a header ----
         repo = tree(
             base / "engine",

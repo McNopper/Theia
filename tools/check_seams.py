@@ -29,7 +29,8 @@ empty. A finding is fixed in the includer or by moving the code behind the seam
 (the allow-list names the one module that owns a seam, never a convenience).
 
 The scan reads C, C++ and shader sources and walks the repository the way
-check_dead does (vendor and build trees are never a seam).
+check_dead does (vendor and build trees are never a seam, and a nested checkout - a
+directory with its own .git - is another repository).
 
 Exit codes: 0 = clean, 1 = findings or a broken contract, 77 = no contract or
 nothing scanned (skip, per the analysis-lane SKIP_RETURN_CODE convention).
@@ -44,7 +45,7 @@ import re
 import sys
 import tomllib
 
-CHECK_SEAMS_VERSION = "1.0.0"
+CHECK_SEAMS_VERSION = "1.0.1"
 
 SKIP_EXIT = 77
 
@@ -78,6 +79,12 @@ class ContractError(Exception):
     """The contract file does not speak the rule language above."""
 
 
+def is_checkout(path: str) -> bool:
+    """A directory with its own .git is another repository - a sibling checkout such as a CI
+    job's `path: Harmonia` inside the workspace root - and never part of this repository."""
+    return os.path.exists(os.path.join(path, ".git"))
+
+
 def iter_sources(repo: str):
     """Yield the repo-relative POSIX paths of every scanned source file."""
     for dirpath, dirnames, filenames in os.walk(repo):
@@ -87,6 +94,7 @@ def iter_sources(repo: str):
             if not d.startswith(".")
             and d not in DEFAULT_EXCLUDES
             and not any(s in d for s in DEFAULT_EXCLUDE_SUBSTRINGS)
+            and not is_checkout(os.path.join(dirpath, d))
         )
         for name in sorted(filenames):
             if os.path.splitext(name)[1].lower() in SOURCE_EXTS:
